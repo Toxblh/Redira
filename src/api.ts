@@ -1,0 +1,236 @@
+import type {
+  Issue,
+  IssueStatus,
+  IssuesResponse,
+  Named,
+  Priority,
+  Project,
+  TimeEntry,
+  User,
+} from './types';
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      if (body?.errors) detail = `: ${body.errors.join(', ')}`;
+    } catch {
+      /* not json */
+    }
+    throw new Error(`HTTP ${res.status}${detail}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const REDMINE_URL: string = import.meta.env.VITE_REDMINE_URL as string;
+
+/** Абсолютные ссылки Redmine (вложения и т.п.) заворачиваем в прокси, чтобы работала авторизация */
+export function proxyUrl(url: string): string {
+  return url.startsWith(REDMINE_URL) ? '/api' + url.slice(REDMINE_URL.length) : url;
+}
+
+// Жёлто-сине-зелёная логика Jira для статусов
+export type StatusKind = 'todo' | 'inprogress' | 'done';
+export function statusKind(name: string, isClosed: boolean | undefined): StatusKind {
+  if (isClosed) return 'done';
+  if (/^(нов|созд|черновик|драфт|бэклог|backlog|to.?do|open|new|лид|1% лид|заявка|ожидание приёма)/i.test(name.trim()))
+    return 'todo';
+  return 'inprogress';
+}
+
+export async function fetchAllProjects(): Promise<Project[]> {
+  const out: Project[] = [];
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const r = await json<{ projects: Project[]; total_count: number }>(
+      await fetch(`/api/projects.json?limit=100&offset=${offset}`),
+    );
+    out.push(...r.projects);
+    if (out.length >= r.total_count) break;
+  }
+  return out;
+}
+
+export async function fetchStatuses(): Promise<IssueStatus[]> {
+  const r = await json<{ issue_statuses: IssueStatus[] }>(await fetch('/api/issue_statuses.json'));
+  return r.issue_statuses;
+}
+
+export async function fetchPriorities(): Promise<Priority[]> {
+  const r = await json<{ issue_priorities: Priority[] }>(
+    await fetch('/api/enumerations/issue_priorities.json'),
+  );
+  return r.issue_priorities.filter((p) => p.active);
+}
+
+export async function fetchActivities(): Promise<{ id: number; name: string }[]> {
+  const r = await json<{ time_entry_activities: { id: number; name: string; active?: boolean }[] }>(
+    await fetch('/api/enumerations/time_entry_activities.json'),
+  );
+  return r.time_entry_activities.filter((a) => a.active !== false);
+}
+
+export async function fetchMe(): Promise<User | null> {
+  try {
+    const r = await json<{ user: User }>(await fetch('/api/users/current.json'));
+    return r.user;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchUser(id: number): Promise<User> {
+  const r = await json<{ user: User }>(await fetch(`/api/users/${id}.json`));
+  return r.user;
+}
+
+export interface Person {
+  id: number;
+  login?: string;
+  email?: string;
+  firstname: string;
+  middlename?: string;
+  lastname: string;
+  job_title?: string;
+  department?: Named;
+}
+
+/** Профиль: сперва плагин People (должность/отдел), если его нет — обычный /users */
+export async function fetchPerson(id: number): Promise<Person> {
+  try {
+    const r = await json<{ person: Person }>(await fetch(`/api/people/${id}.json`));
+    return r.person;
+  } catch {
+    const u = await fetchUser(id);
+    return { id: u.id, login: u.login, email: u.mail, firstname: u.firstname, lastname: u.lastname };
+  }
+}
+
+interface IssueQuery {
+  projectId?: number;
+  assignedToMe?: boolean;
+  closed?: boolean;
+}
+
+const MAX_ISSUES = 300;
+
+export async function fetchIssues(q: IssueQuery): Promise<{ issues: Issue[]; total: number }> {
+  const params = new URLSearchParams({
+    limit: '100',
+    sort: 'updated_on:desc',
+    status_id: q.closed ? 'closed' : 'open',
+  });
+  if (q.projectId) params.set('project_id', String(q.projectId));
+  if (q.assignedToMe) params.set('assigned_to_id', 'me');
+
+  const out: Issue[] = [];
+  let total = 0;
+  for (let offset = 0; offset < MAX_ISSUES; offset += 100) {
+    params.set('offset', String(offset));
+    const r = await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`));
+    out.push(...r.issues);
+    total = r.total_count;
+    if (out.length >= r.total_count) break;
+  }
+  return { issues: out, total };
+}
+
+export async function fetchIssue(id: number): Promise<Issue> {
+  const r = await json<{ issue: Issue }>(
+    await fetch(`/api/issues/${id}.json?include=children,relations,journals,attachments,allowed_statuses`),
+  );
+  return r.issue;
+}
+
+export async function fetchSubtasks(parentId: number): Promise<Issue[]> {
+  const r = await json<IssuesResponse>(
+    await fetch(`/api/issues.json?parent_id=${parentId}&status_id=*&limit=100&sort=id`),
+  );
+  return r.issues;
+}
+
+export async function fetchIssuesByIds(ids: number[]): Promise<Issue[]> {
+  if (!ids.length) return [];
+  const r = await json<IssuesResponse>(
+    await fetch(`/api/issues.json?issue_id=${ids.join(',')}&status_id=*&limit=100`),
+  );
+  return r.issues;
+}
+
+export async function fetchTimeEntries(issueId: number): Promise<TimeEntry[]> {
+  const r = await json<{ time_entries: TimeEntry[] }>(
+    await fetch(`/api/time_entries.json?issue_id=${issueId}&limit=100`),
+  );
+  return r.time_entries;
+}
+
+export interface SearchResult {
+  id: number;
+  title: string;
+  type: string;
+  url: string;
+  datetime: string;
+}
+
+export async function searchIssues(q: string): Promise<SearchResult[]> {
+  const r = await json<{ results: SearchResult[] }>(
+    await fetch(`/api/search.json?q=${encodeURIComponent(q)}&issues=1&limit=10`),
+  );
+  return r.results.filter((x) => x.type.startsWith('issue'));
+}
+
+export interface CustomFieldDef {
+  id: number;
+  name: string;
+  field_format: string;
+  multiple?: boolean;
+  possible_values?: { value: string; label?: string }[];
+}
+
+export async function fetchCustomFields(): Promise<CustomFieldDef[]> {
+  try {
+    const r = await json<{ custom_fields: CustomFieldDef[] }>(await fetch('/api/custom_fields.json'));
+    return r.custom_fields.filter((f) => f.field_format === 'list');
+  } catch {
+    return [];
+  }
+}
+
+export async function updateIssue(
+  id: number,
+  patch: {
+    status_id?: number;
+    assigned_to_id?: number;
+    notes?: string;
+    priority_id?: number;
+    done_ratio?: number;
+    custom_field_values?: Record<string, string>;
+  },
+): Promise<void> {
+  const res = await fetch(`/api/issues/${id}.json`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ issue: patch }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      if (body?.errors) detail = `: ${body.errors.join(', ')}`;
+    } catch {
+      /* пустое тело */
+    }
+    throw new Error(`Не удалось обновить задачу (HTTP ${res.status}${detail})`);
+  }
+}
+
+export async function logTime(issueId: number, hours: number, activityId: number | null, comments: string): Promise<void> {
+  const time_entry: Record<string, unknown> = { issue_id: issueId, hours, comments };
+  if (activityId) time_entry.activity_id = activityId;
+  const res = await fetch('/api/time_entries.json', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ time_entry }),
+  });
+  if (!res.ok) throw new Error(`Не удалось записать время (HTTP ${res.status})`);
+}

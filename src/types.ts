@@ -1,0 +1,106 @@
+export interface Named {
+  id: number;
+  name: string;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  identifier: string;
+  parent?: Named;
+}
+
+export interface IssueStatus {
+  id: number;
+  name: string;
+  is_closed?: boolean;
+}
+
+export interface Priority {
+  id: number;
+  name: string;
+  is_default: boolean;
+  active: boolean;
+}
+
+export interface CustomField {
+  id: number;
+  name: string;
+  value: string | string[] | null;
+}
+
+export interface Issue {
+  id: number;
+  project: Named;
+  tracker: Named;
+  status: IssueStatus;
+  priority: Named;
+  author: Named;
+  assigned_to?: Named;
+  parent?: { id: number };
+  subject: string;
+  description?: string;
+  done_ratio: number;
+  due_date?: string | null;
+  start_date?: string | null;
+  estimated_hours?: number | null;
+  spent_hours?: number;
+  custom_fields?: CustomField[];
+  created_on: string;
+  updated_on: string;
+  closed_on?: string | null;
+  journals?: Journal[];
+  children?: { id: number; tracker: Named; subject: string }[];
+  relations?: Relation[];
+  allowed_statuses?: IssueStatus[];
+  attachments?: Attachment[];
+}
+
+export interface Relation {
+  id: number;
+  issue_id: number;
+  issue_to_id: number;
+  relation_type: string;
+  delay?: number | null;
+}
+
+export interface Journal {
+  id: number;
+  user: Named;
+  notes: string;
+  created_on: string;
+  details: { property: string; name: string; old_value?: string | null; new_value?: string | null }[];
+}
+
+export interface Attachment {
+  id: number;
+  filename: string;
+  filesize: number;
+  content_type?: string;
+  content_url: string;
+  created_on?: string;
+  author?: Named;
+}
+
+export interface TimeEntry {
+  id: number;
+  user: Named;
+  activity?: Named;
+  hours: number;
+  comments: string;
+  spent_on: string;
+  created_on: string;
+}
+
+export interface User {
+  id: number;
+  login?: string;
+  firstname: string;
+  lastname: string;
+  mail?: string;
+  created_on?: string;
+  last_login_on?: string;
+  custom_fields?: CustomField[];
+}
+
+export type IssuesResponse = { issues: Issue[]; total_count: number; offset: number; limit: number };
