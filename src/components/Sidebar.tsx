@@ -79,9 +79,9 @@ export function Sidebar(props: Props) {
           </h3>
           {showRecent &&
             props.recentIssues.map((r) => (
-              <button key={r.id} className="recent-issue" onClick={() => props.onOpenIssue(r.id)} title={r.subject}>
+              <button key={r.id} className="recent-issue" onClick={() => props.onOpenIssue(r.id)} title={r.subject || `#${r.id}`}>
                 <span className="recent-id">#{r.id}</span>
-                <span className="recent-subj">{r.subject}</span>
+                {r.subject && <span className="recent-subj">{r.subject}</span>}
               </button>
             ))}
         </>

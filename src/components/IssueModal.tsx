@@ -82,10 +82,11 @@ interface Props {
   onClose: () => void;
   onChanged: () => void;
   onOpen: (id: number) => void;
+  onLoaded?: (issue: Issue) => void;
 }
 
 export function IssueModal(props: Props) {
-  const { issueId, statuses, priorities, me, canWrite, onClose, onChanged, onOpen } = props;
+  const { issueId, statuses, priorities, me, canWrite, onClose, onChanged, onOpen, onLoaded } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [previewAtt, setPreviewAtt] = useState<Attachment | null>(null);
@@ -110,6 +111,11 @@ export function IssueModal(props: Props) {
 
   const issueSWR = useSWR(`issue:${issueId}`, () => fetchIssue(issueId));
   const issue = issueSWR.data;
+
+  // Как только известен реальный заголовок — сообщаем наверх (для списка «Недавние»)
+  useEffect(() => {
+    if (issue) onLoaded?.(issue);
+  }, [issue, onLoaded]);
 
   const subtasksSWR = useSWR(
     issue?.children?.length ? `issue:${issueId}:subtasks` : null,

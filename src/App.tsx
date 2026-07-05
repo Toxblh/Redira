@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Issue, User } from './types';
 import { fetchAllProjects, fetchIssues, fetchMe, fetchPriorities, fetchStatuses, updateIssue } from './api';
-import { pushRecent, readCache, readList, useSWR } from './swr';
+import { pushRecent, readCache, readList, useSWR, writeCache } from './swr';
 import { Sidebar, type RecentIssue } from './components/Sidebar';
 import { Board } from './components/Board';
 import { IssueModal } from './components/IssueModal';
@@ -32,7 +32,10 @@ export default function App() {
     const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
     return m ? Number(m[1]) : null;
   });
-  const [recent, setRecent] = useState<RecentIssue[]>(() => readList<RecentIssue>('recentIssues'));
+  const [recent, setRecent] = useState<RecentIssue[]>(() =>
+    // Чистим старые записи, где вместо заголовка сохранился «#id» — покажем просто #id
+    readList<RecentIssue>('recentIssues').map((r) => (r.subject === `#${r.id}` ? { ...r, subject: '' } : r)),
+  );
   const [toast, setToast] = useState('');
 
   // как только узнали, кто мы — стартуем с "Для вас"
@@ -76,7 +79,18 @@ export default function App() {
   const openIssue = useCallback((id: number, subject?: string) => {
     setOpenIssueId(id);
     history.pushState(null, '', `#/issues/${id}`);
-    setRecent(pushRecent('recentIssues', { id, subject: subject ?? `#${id}` }));
+    setRecent(pushRecent('recentIssues', { id, subject: subject ?? '' }));
+  }, []);
+
+  // Реальный заголовок часто известен только после загрузки задачи — дописываем его в «Недавние»
+  const onIssueLoaded = useCallback((issue: Issue) => {
+    setRecent((cur) => {
+      const idx = cur.findIndex((r) => r.id === issue.id);
+      if (idx < 0 || cur[idx].subject === issue.subject) return cur;
+      const next = cur.map((r, i) => (i === idx ? { ...r, subject: issue.subject } : r));
+      writeCache('recentIssues', next);
+      return next;
+    });
   }, []);
 
   const onMove = async (issueId: number, statusId: number) => {
@@ -226,6 +240,7 @@ export default function App() {
           }}
           onChanged={() => issuesSWR.revalidate()}
           onOpen={openIssue}
+          onLoaded={onIssueLoaded}
         />
       )}
 
