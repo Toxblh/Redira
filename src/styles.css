@@ -571,7 +571,7 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
   box-shadow: 0 1px 2px rgba(9, 30, 66, 0.12);
 }
 .activity-feed { min-width: 0; }
-.activity-item { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 32px; min-width: 0; scroll-margin-top: 70px; }
+.activity-item { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 32px; min-width: 0; scroll-margin-top: 70px; }
 .activity-body { flex: 1; min-width: 0; }
 .activity-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: 14px; }
 .activity-head strong, .history-action strong { color: var(--text-darkest); }
