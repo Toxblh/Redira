@@ -1,5 +1,10 @@
 # Redira
 
+<p align="center">  
+  <img style="width:400px;" src="./repo-assets/main.png" />
+  <img style="width:400px;" src="./repo-assets/issue.png" />
+</p>
+
 Локальный клиент для Redmine с интерфейсом в стиле Jira: канбан-доска, drag&drop смена статусов,
 вид «Мои задачи», карточка задачи с комментариями. Работает поверх Redmine REST API,
 ничего не устанавливается на сервер Redmine.
