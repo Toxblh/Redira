@@ -13,6 +13,7 @@ import {
   updateIssue,
 } from '../api';
 import { useSWR } from '../swr';
+import { attachmentKind } from '../attachments';
 import { PriorityIcon, TrackerIcon } from './icons';
 import { Avatar } from './Avatar';
 import { UserLink } from './UserLink';
@@ -21,26 +22,8 @@ import { OfficeViewer } from './OfficeViewer';
 import { PrioritySelect } from './PrioritySelect';
 import { ActivityPanel } from './ActivityPanel';
 
-const ODF_TYPES = new Set([
-  'application/vnd.oasis.opendocument.text',
-  'application/vnd.oasis.opendocument.spreadsheet',
-  'application/vnd.oasis.opendocument.presentation',
-  'application/vnd.oasis.opendocument.graphics',
-]);
-const ODF_EXTS = new Set(['odt', 'ods', 'odp', 'odg', 'fodt', 'fods', 'fodp']);
-const OFFICE_TYPES = new Set([
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-]);
-const OFFICE_EXTS = new Set(['docx', 'pptx']);
-const THUMBNAIL_EXTS = new Set([
-  'bmp', 'gif', 'jpeg', 'jpg', 'png', 'webp', 'pdf',
-  'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'odt', 'ods', 'odp', 'odg',
-]);
-
 function AttachmentPreview({ attachment, extension }: { attachment: Attachment; extension: string }) {
-  const isImage = attachment.content_type?.startsWith('image/');
-  const canThumbnail = isImage || attachment.content_type === 'application/pdf' || THUMBNAIL_EXTS.has(extension);
+  const { isImage, canThumbnail } = attachmentKind(attachment);
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const [thumbnailLoaded, setThumbnailLoaded] = useState(false);
 
@@ -216,12 +199,7 @@ export function IssueModal(props: Props) {
   );
 
   const attachmentCard = (a: Attachment) => {
-    const isImage = a.content_type?.startsWith('image/');
-    const isPdf = a.content_type === 'application/pdf';
-    const ext = a.filename.split('.').pop()?.toLowerCase() ?? '';
-    const isOdf = ODF_TYPES.has(a.content_type ?? '') || ODF_EXTS.has(ext);
-    const isOffice = OFFICE_TYPES.has(a.content_type ?? '') || OFFICE_EXTS.has(ext);
-    const canPreview = isImage || isPdf || isOdf || isOffice;
+    const { ext, canPreview } = attachmentKind(a);
 
     const inner = (
       <>
@@ -350,6 +328,7 @@ export function IssueModal(props: Props) {
                 onRefreshTime={timeSWR.revalidate}
                 onChanged={onChanged}
                 onOpenIssue={onOpen}
+                onPreviewAttachment={setPreviewAtt}
               />
             </div>
 
@@ -460,11 +439,7 @@ export function IssueModal(props: Props) {
       </div>
 
       {previewAtt && (() => {
-        const ext = previewAtt.filename.split('.').pop()?.toLowerCase() ?? '';
-        const isImg = previewAtt.content_type?.startsWith('image/');
-        const isPdf = previewAtt.content_type === 'application/pdf';
-        const isOdf = ODF_TYPES.has(previewAtt.content_type ?? '') || ODF_EXTS.has(ext);
-        const isOffice = OFFICE_TYPES.has(previewAtt.content_type ?? '') || OFFICE_EXTS.has(ext);
+        const { isImage: isImg, isPdf, isOdf, isOffice } = attachmentKind(previewAtt);
         const proxied = proxyUrl(previewAtt.content_url);
         // ViewerJS получает URL документа через hash; т.к. сам viewer живёт на том же хосте,
         // передаём абсолютный URL чтобы webodf мог его загрузить через XMLHttpRequest

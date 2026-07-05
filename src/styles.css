@@ -598,6 +598,25 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
 .copy-link-btn:hover .copy-tip, .copy-link-btn.copied .copy-tip { opacity: 1; }
 .edited-label { color: var(--text-light); font-size: 12px; }
 .private-label { padding: 2px 6px; border-radius: 4px; background: #fff7d6; color: #7a5d00; font-size: 11px; }
+/* Вложения, приложенные к комментарию — компактные чипы с превью */
+.comment-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.comment-attach {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 260px;
+  padding: 5px 10px 5px 5px; border: 1px solid var(--border-lightest); border-radius: 6px;
+  background: var(--bg-lightest); text-decoration: none; color: var(--text-darkest);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.comment-attach:hover { border-color: var(--primary); background: var(--bg-light); }
+.comment-attach-thumb {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: 36px; height: 36px; border-radius: 4px; overflow: hidden; background: var(--bg-light);
+}
+.comment-attach-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.comment-attach-ext { font-size: 10px; font-weight: 700; color: var(--text-medium); }
+.comment-attach-info { display: flex; flex-direction: column; min-width: 0; }
+.comment-attach-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.comment-attach-size { font-size: 11px; color: var(--text-medium); }
 /* Действия над комментарием — иконочные кнопки в стиле Jira, без синего цвета */
 .comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 0 -6px; }
 .comment-action {

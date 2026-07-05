@@ -7,6 +7,11 @@ interface EventBase {
   author?: Named;
 }
 
+export interface AttachmentRef {
+  id: number;
+  filename: string;
+}
+
 export interface CommentEvent extends EventBase {
   type: 'comment';
   journalId: number;
@@ -17,6 +22,7 @@ export interface CommentEvent extends EventBase {
   privateNotes: boolean;
   parentJournalId?: number;
   replyLogin?: string;
+  attachments?: AttachmentRef[];
 }
 
 export interface HistoryEvent extends EventBase {
@@ -84,6 +90,12 @@ export function normalizeActivity(issue: Issue, timeEntries: TimeEntry[]): Activ
 
   for (const journal of issue.journals ?? []) {
     const date = validDate(journal.created_on, issue.created_on);
+    // Файлы, приложенные к этому комментарию, Redmine хранит как details (property: attachment),
+    // а не внутри notes — поэтому вытаскиваем их и показываем прямо в комментарии.
+    const attachmentRefs = (journal.details ?? [])
+      .filter((detail) => detail?.property === 'attachment' && detail.new_value)
+      .map((detail) => ({ id: Number(detail.name), filename: String(detail.new_value) }))
+      .filter((ref) => Number.isFinite(ref.id));
     if (journal.notes?.trim()) {
       const reply = parseReply(journal.notes);
       events.push({
@@ -100,6 +112,7 @@ export function normalizeActivity(issue: Issue, timeEntries: TimeEntry[]): Activ
         privateNotes: journal.private_notes === true,
         parentJournalId: reply.parentJournalId,
         replyLogin: reply.replyLogin,
+        attachments: attachmentRefs.length ? attachmentRefs : undefined,
       });
     }
     for (const detail of journal.details ?? []) {

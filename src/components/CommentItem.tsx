@@ -3,6 +3,7 @@ import { journalWasEdited, type CommentEvent } from '../activity-model';
 import type { Attachment, User } from '../types';
 import { ActivityAuthor, ActivityTime, authorName } from './ActivityCommon';
 import { TextileContent, type MentionUser } from './TextileContent';
+import { CommentAttachments } from './CommentAttachments';
 import { MentionTextarea } from './MentionTextarea';
 import { CheckCircleIcon, EditIcon, LinkIcon, ReplyIcon, ShareIcon, TrashIcon } from './icons';
 
@@ -20,6 +21,7 @@ interface Props {
   error: string;
   mentions?: Map<string, MentionUser>;
   mentionUsers: MentionUser[];
+  onPreviewAttachment?: (attachment: Attachment) => void;
   onEditorChange: (editor: CommentEditor) => void;
   onSaveEditor: (event: CommentEvent, editor: NonNullable<CommentEditor>) => void;
   onDelete: (event: CommentEvent) => void;
@@ -27,7 +29,7 @@ interface Props {
 }
 
 export function CommentItem(props: Props) {
-  const { event, issueId, attachments, me, canWrite, nested, editor, busy, error, mentions, mentionUsers, onEditorChange, onSaveEditor, onDelete, onOpenIssue } = props;
+  const { event, issueId, attachments, me, canWrite, nested, editor, busy, error, mentions, mentionUsers, onPreviewAttachment, onEditorChange, onSaveEditor, onDelete, onOpenIssue } = props;
   const own = !!me && event.author?.id === me.id;
   const activeEditor = editor?.journalId === event.journalId ? editor : null;
   const [copied, setCopied] = useState(false);
@@ -68,6 +70,7 @@ export function CommentItem(props: Props) {
           </div>
         </div>
         <TextileContent text={event.displayNotes} issueId={issueId} attachments={attachments} mentions={mentions} onOpenIssue={onOpenIssue} />
+        {event.attachments?.length ? <CommentAttachments refs={event.attachments} attachments={attachments} onPreview={onPreviewAttachment} /> : null}
         <div className="comment-actions">
           {canWrite && (
             <button className="comment-action" title="Ответить" aria-label="Ответить" onClick={() => onEditorChange({ type: 'reply', journalId: event.journalId, draft: '', privateNotes: event.privateNotes })}>

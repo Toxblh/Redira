@@ -14,7 +14,7 @@ import {
 import { groupCommentThreads, normalizeActivity, quoteForReply, type CommentEvent } from '../activity-model';
 import type { ActivityLookups } from '../activity-formatters';
 import { useSWR } from '../swr';
-import type { Issue, Named, Priority, TimeEntry, User, IssueStatus } from '../types';
+import type { Attachment, Issue, Named, Priority, TimeEntry, User, IssueStatus } from '../types';
 import { CommentItem, type CommentEditor } from './CommentItem';
 import { CreatedItem, HistoryItem } from './HistoryItem';
 import { WorklogItem } from './WorklogItem';
@@ -41,6 +41,7 @@ interface Props {
   onRefreshTime: () => void;
   onChanged: () => void;
   onOpenIssue: (id: number) => void;
+  onPreviewAttachment?: (attachment: Attachment) => void;
 }
 
 function asLookupUser(user: Named): User {
@@ -51,7 +52,7 @@ function asLookupUser(user: Named): User {
 export function ActivityPanel(props: Props) {
   const {
     issue, statuses, priorities, me, canWrite, timeEntries, timeLoading, timeError, activities,
-    escapeEditorSignal, onEditorStateChange, onRefresh, onRefreshTime, onChanged, onOpenIssue,
+    escapeEditorSignal, onEditorStateChange, onRefresh, onRefreshTime, onChanged, onOpenIssue, onPreviewAttachment,
   } = props;
   const [open, setOpen] = useState(true);
   const [tab, setTabState] = useState<Tab>(() => {
@@ -237,6 +238,7 @@ export function ActivityPanel(props: Props) {
       error={editor?.journalId === event.journalId ? editorError : ''}
       mentions={mentionMap}
       mentionUsers={mentionCandidates}
+      onPreviewAttachment={onPreviewAttachment}
       onEditorChange={changeEditor}
       onSaveEditor={(item, active) => void saveEditor(item, active)}
       onDelete={(item) => void deleteComment(item)}
