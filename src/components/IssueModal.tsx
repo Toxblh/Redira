@@ -14,6 +14,8 @@ import {
 } from '../api';
 import { useSWR } from '../swr';
 import { attachmentKind } from '../attachments';
+import { useMentions } from '../useMentions';
+import { TextileContent } from './TextileContent';
 import { PriorityIcon, TrackerIcon } from './icons';
 import { Avatar } from './Avatar';
 import { UserLink } from './UserLink';
@@ -116,6 +118,9 @@ export function IssueModal(props: Props) {
   useEffect(() => {
     if (issue) onLoaded?.(issue);
   }, [issue, onLoaded]);
+
+  // @упоминания резолвим один раз — и для описания, и для ленты активности
+  const { mentionMap, mentionCandidates } = useMentions(issue ?? null, me);
 
   const subtasksSWR = useSWR(
     issue?.children?.length ? `issue:${issueId}:subtasks` : null,
@@ -278,7 +283,9 @@ export function IssueModal(props: Props) {
               <h1>{issue.subject}</h1>
 
               <h4>Описание</h4>
-              {issue.description ? <div className="descr">{issue.description}</div> : <div className="empty">Нет описания</div>}
+              {issue.description
+                ? <TextileContent text={issue.description} issueId={issue.id} attachments={issue.attachments ?? []} mentions={mentionMap} onOpenIssue={onOpen} />
+                : <div className="empty">Нет описания</div>}
 
               {(issue.attachments?.length ?? 0) > 0 && (
                 <>
@@ -335,6 +342,8 @@ export function IssueModal(props: Props) {
                 onChanged={onChanged}
                 onOpenIssue={onOpen}
                 onPreviewAttachment={setPreviewAtt}
+                mentions={mentionMap}
+                mentionCandidates={mentionCandidates}
               />
             </div>
 

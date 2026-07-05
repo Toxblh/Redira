@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  fetchAllEmployees,
   fetchCustomFields,
   fetchIssueCategories,
   fetchProjectUsers,
   fetchTrackers,
-  fetchUserDirectory,
   fetchVersions,
   logTime,
   updateIssue,
@@ -24,6 +22,8 @@ import type { MentionUser } from './TextileContent';
 type Tab = 'comments' | 'all' | 'history' | 'worklog';
 const DAY = 24 * 3600 * 1000;
 const TAB_KEY = 'redira.activityTab';
+const EMPTY_MENTIONS: Map<string, MentionUser> = new Map();
+const EMPTY_CANDIDATES: MentionUser[] = [];
 
 interface Props {
   issue: Issue;
@@ -42,6 +42,8 @@ interface Props {
   onChanged: () => void;
   onOpenIssue: (id: number) => void;
   onPreviewAttachment?: (attachment: Attachment) => void;
+  mentions?: Map<string, MentionUser>;
+  mentionCandidates?: MentionUser[];
 }
 
 function asLookupUser(user: Named): User {
@@ -53,6 +55,7 @@ export function ActivityPanel(props: Props) {
   const {
     issue, statuses, priorities, me, canWrite, timeEntries, timeLoading, timeError, activities,
     escapeEditorSignal, onEditorStateChange, onRefresh, onRefreshTime, onChanged, onOpenIssue, onPreviewAttachment,
+    mentions = EMPTY_MENTIONS, mentionCandidates = EMPTY_CANDIDATES,
   } = props;
   const [open, setOpen] = useState(true);
   const [tab, setTabState] = useState<Tab>(() => {
@@ -96,49 +99,6 @@ export function ActivityPanel(props: Props) {
     }
     return [...map.values()];
   }, [events, issue.assigned_to, issue.author, me, usersSWR.data]);
-
-  const memberIds = useMemo(() => (usersSWR.data ?? []).map((user) => user.id), [usersSWR.data]);
-  const directorySWR = useSWR(
-    memberIds.length ? `user-directory:${issue.project.id}` : null,
-    () => fetchUserDirectory(memberIds),
-    { maxAgeMs: DAY },
-  );
-
-  // Каталог с логинами/почтой (для @упоминаний) + участники проекта как запасной источник имён
-  const mentionUsers = useMemo<MentionUser[]>(() => {
-    const byId = new Map<number, MentionUser>();
-    for (const user of directorySWR.data ?? []) byId.set(user.id, { id: user.id, name: user.name, login: user.login, email: user.email, first: user.first, last: user.last });
-    for (const user of knownUsers) {
-      if (byId.has(user.id)) continue;
-      byId.set(user.id, { id: user.id, name: `${user.lastname} ${user.firstname}`.trim() || user.login || `#${user.id}`, login: user.login, first: user.firstname, last: user.lastname });
-    }
-    return [...byId.values()];
-  }, [directorySWR.data, knownUsers]);
-  // Весь справочник сотрудников — чтобы резолвить @упоминания на не-участников проекта
-  const allEmployeesSWR = useSWR('employees:all', fetchAllEmployees, { maxAgeMs: DAY });
-  // Резолвим не только по логину, но и по «склеенному» имени в обоих порядках —
-  // ловим ручные и старые @упоминания вида @ФамилияИмя, а не только @login.
-  // Сначала весь справочник, затем участники проекта — они перекрывают (полные данные).
-  const mentionMap = useMemo(() => {
-    const map = new Map<string, MentionUser>();
-    const add = (key: string | undefined, user: MentionUser) => { if (key) map.set(key.toLowerCase(), user); };
-    const addUser = (user: MentionUser) => {
-      add(user.login, user);
-      add(user.name.replace(/\s+/g, ''), user);
-      if (user.first && user.last) {
-        add(`${user.last}${user.first}`.replace(/\s+/g, ''), user);
-        add(`${user.first}${user.last}`.replace(/\s+/g, ''), user);
-      }
-    };
-    for (const user of allEmployeesSWR.data ?? []) addUser(user);
-    for (const user of mentionUsers) addUser(user);
-    return map;
-  }, [allEmployeesSWR.data, mentionUsers]);
-  // В автодополнении показываем только тех, у кого есть логин — иначе вставим невалидное @упоминание
-  const mentionCandidates = useMemo(() => {
-    const withLogin = mentionUsers.filter((user) => user.login);
-    return withLogin.length ? withLogin : mentionUsers;
-  }, [mentionUsers]);
 
   const lookups: ActivityLookups = useMemo(() => ({
     statuses,
@@ -236,7 +196,7 @@ export function ActivityPanel(props: Props) {
       editor={editor}
       busy={editorBusy && actionJournalId === event.journalId}
       error={editor?.journalId === event.journalId ? editorError : ''}
-      mentions={mentionMap}
+      mentions={mentions}
       mentionUsers={mentionCandidates}
       onPreviewAttachment={onPreviewAttachment}
       onEditorChange={changeEditor}
