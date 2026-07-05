@@ -29,7 +29,7 @@ export default function App() {
   const [onlyMine, setOnlyMine] = useState(false);
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
   const [openIssueId, setOpenIssueId] = useState<number | null>(() => {
-    const m = window.location.hash.match(/^#\/issues\/(\d+)$/);
+    const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
     return m ? Number(m[1]) : null;
   });
   const [recent, setRecent] = useState<RecentIssue[]>(() => readList<RecentIssue>('recentIssues'));
@@ -64,7 +64,7 @@ export default function App() {
   // Синхронизация открытой задачи с URL (back/forward)
   useEffect(() => {
     const handle = () => {
-      const m = window.location.hash.match(/^#\/issues\/(\d+)$/);
+      const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
       setOpenIssueId(m ? Number(m[1]) : null);
     };
     window.addEventListener('popstate', handle);

@@ -1,6 +1,7 @@
 export interface Named {
   id: number;
   name: string;
+  login?: string;
 }
 
 export interface Project {
@@ -66,10 +67,28 @@ export interface Relation {
 
 export interface Journal {
   id: number;
-  user: Named;
+  user?: Named;
   notes: string;
   created_on: string;
-  details: { property: string; name: string; old_value?: string | null; new_value?: string | null }[];
+  updated_on?: string;
+  updated_by?: Named;
+  private_notes?: boolean;
+  details: JournalDetail[];
+}
+
+export interface JournalDetail {
+  property: string;
+  name: string;
+  old_value?: string | null;
+  new_value?: string | null;
+}
+
+export interface Version extends Named {
+  status?: string;
+}
+
+export interface IssueCategory extends Named {
+  assigned_to?: Named;
 }
 
 export interface Attachment {

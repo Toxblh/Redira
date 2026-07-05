@@ -1,12 +1,14 @@
 import type {
   Issue,
   IssueStatus,
+  IssueCategory,
   IssuesResponse,
   Named,
   Priority,
   Project,
   TimeEntry,
   User,
+  Version,
 } from './types';
 
 async function json<T>(res: Response): Promise<T> {
@@ -210,10 +212,72 @@ export interface CustomFieldDef {
 export async function fetchCustomFields(): Promise<CustomFieldDef[]> {
   try {
     const r = await json<{ custom_fields: CustomFieldDef[] }>(await fetch('/api/custom_fields.json'));
-    return r.custom_fields.filter((f) => f.field_format === 'list');
+    return r.custom_fields;
   } catch {
     return [];
   }
+}
+
+export async function fetchTrackers(): Promise<Named[]> {
+  const r = await json<{ trackers: Named[] }>(await fetch('/api/trackers.json'));
+  return r.trackers;
+}
+
+export async function fetchVersions(projectId: number): Promise<Version[]> {
+  const r = await json<{ versions: Version[] }>(await fetch(`/api/projects/${projectId}/versions.json`));
+  return r.versions;
+}
+
+export async function fetchIssueCategories(projectId: number): Promise<IssueCategory[]> {
+  const r = await json<{ issue_categories: IssueCategory[] }>(
+    await fetch(`/api/projects/${projectId}/issue_categories.json`),
+  );
+  return r.issue_categories;
+}
+
+export async function fetchProjectUsers(projectId: number): Promise<User[]> {
+  const users = new Map<number, User>();
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const r = await json<{
+      memberships: { user?: User & { name?: string } }[];
+      total_count: number;
+    }>(await fetch(`/api/projects/${projectId}/memberships.json?limit=100&offset=${offset}`));
+    for (const membership of r.memberships) {
+      const user = membership.user;
+      if (!user) continue;
+      const nameParts = user.name?.trim().split(/\s+/) ?? [];
+      users.set(user.id, {
+        ...user,
+        firstname: user.firstname ?? nameParts.slice(1).join(' '),
+        lastname: user.lastname ?? nameParts[0] ?? user.login ?? `#${user.id}`,
+      });
+    }
+    if (offset + r.memberships.length >= r.total_count) break;
+  }
+  return [...users.values()];
+}
+
+export async function updateJournal(
+  id: number,
+  patch: { notes: string; private_notes?: boolean },
+): Promise<void> {
+  const res = await fetch(`/api/journals/${id}.json`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ journal: patch }),
+  });
+  if (res.ok) return;
+  let detail = '';
+  try {
+    const body = await res.json() as { errors?: string[] };
+    if (body.errors?.length) detail = `: ${body.errors.join(', ')}`;
+  } catch {
+    /* Redmine часто возвращает пустое тело для 403/404/405 */
+  }
+  if ([403, 404, 405].includes(res.status)) {
+    throw new Error(`Этот Redmine не разрешает изменять комментарий (HTTP ${res.status}${detail})`);
+  }
+  throw new Error(`Не удалось изменить комментарий (HTTP ${res.status}${detail})`);
 }
 
 export async function updateIssue(
@@ -222,6 +286,7 @@ export async function updateIssue(
     status_id?: number;
     assigned_to_id?: number;
     notes?: string;
+    private_notes?: boolean;
     priority_id?: number;
     done_ratio?: number;
     custom_field_values?: Record<string, string>;

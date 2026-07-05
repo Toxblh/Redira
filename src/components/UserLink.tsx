@@ -8,6 +8,7 @@ import { Avatar } from './Avatar';
 export function UserLink({ user, avatarSize = 24, nameless = false }: { user: Named; avatarSize?: number; nameless?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const { data: p, error } = useSWR(
     open ? `person:${user.id}` : null,
     () => fetchPerson(user.id),
@@ -23,6 +24,21 @@ export function UserLink({ user, avatarSize = 24, nameless = false }: { user: Na
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
+  // Корректируем позицию попапа чтобы не выходил за границы экрана
+  useEffect(() => {
+    if (!open || !popRef.current) return;
+    const pop = popRef.current;
+    const rect = pop.getBoundingClientRect();
+    if (rect.right > window.innerWidth) {
+      pop.style.left = 'auto';
+      pop.style.right = '0';
+    }
+    if (rect.bottom > window.innerHeight) {
+      pop.style.top = 'auto';
+      pop.style.bottom = 'calc(100% + 6px)';
+    }
+  }, [open]);
+
   return (
     <span className="user-link" ref={ref} onClick={(e) => e.stopPropagation()}>
       <button className="user-chip" onClick={() => setOpen(!open)} title={user.name}>
@@ -30,7 +46,7 @@ export function UserLink({ user, avatarSize = 24, nameless = false }: { user: Na
         {!nameless && <span className="user-name">{user.name}</span>}
       </button>
       {open && (
-        <div className="profile-pop">
+        <div className="profile-pop" ref={popRef}>
           <div className="profile-head">
             <Avatar name={user.name} userId={user.id} size={56} />
             <div className="profile-title">

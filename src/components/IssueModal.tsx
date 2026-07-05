@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Attachment, Issue, IssueStatus, Journal, Priority, TimeEntry, User } from '../types';
+import type { Attachment, Issue, IssueStatus, Priority, User } from '../types';
 import {
   fetchActivities,
   fetchCustomFields,
@@ -7,7 +7,6 @@ import {
   fetchIssuesByIds,
   fetchSubtasks,
   fetchTimeEntries,
-  logTime,
   proxyUrl,
   REDMINE_URL,
   thumbnailUrl,
@@ -20,6 +19,7 @@ import { UserLink } from './UserLink';
 import { Lozenge, LozengeSelect } from './Lozenge';
 import { OfficeViewer } from './OfficeViewer';
 import { PrioritySelect } from './PrioritySelect';
+import { ActivityPanel } from './ActivityPanel';
 
 const ODF_TYPES = new Set([
   'application/vnd.oasis.opendocument.text',
@@ -68,23 +68,6 @@ function AttachmentPreview({ attachment, extension }: { attachment: Attachment; 
   return <span className="attach-ext">{extension.toUpperCase()}</span>;
 }
 
-const FIELD_RU: Record<string, string> = {
-  status_id: 'Статус',
-  assigned_to_id: 'Исполнитель',
-  priority_id: 'Приоритет',
-  done_ratio: 'Готовность',
-  subject: 'Тема',
-  description: 'Описание',
-  fixed_version_id: 'Версия',
-  tracker_id: 'Трекер',
-  category_id: 'Категория',
-  due_date: 'Срок',
-  start_date: 'Начало',
-  estimated_hours: 'Оценка',
-  parent_id: 'Родитель',
-  attachment: 'Вложение',
-};
-
 const RELATION_RU: Record<string, string> = {
   relates: 'связана с',
   duplicates: 'дублирует',
@@ -107,8 +90,6 @@ function fmtSize(bytes: number): string {
   return `${bytes} Б`;
 }
 
-type Tab = 'all' | 'comments' | 'history' | 'worklog';
-
 interface Props {
   issueId: number;
   statuses: IssueStatus[];
@@ -122,25 +103,24 @@ interface Props {
 
 export function IssueModal(props: Props) {
   const { issueId, statuses, priorities, me, canWrite, onClose, onChanged, onOpen } = props;
-  const [tab, setTab] = useState<Tab>('comments');
-  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [hours, setHours] = useState('');
-  const [workComment, setWorkComment] = useState('');
   const [previewAtt, setPreviewAtt] = useState<Attachment | null>(null);
+  const [activityEditing, setActivityEditing] = useState(false);
+  const [escapeEditorSignal, setEscapeEditorSignal] = useState(0);
 
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation();
-      if (previewAtt) setPreviewAtt(null);
+      if (activityEditing) setEscapeEditorSignal((value) => value + 1);
+      else if (previewAtt) setPreviewAtt(null);
       else onClose();
     };
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
-  }, [onClose, previewAtt]);
+  }, [activityEditing, onClose, previewAtt]);
 
   const statusById = useMemo(() => new Map(statuses.map((s) => [s.id, s])), [statuses]);
   const withClosed = (s: IssueStatus): IssueStatus => ({ ...s, is_closed: s.is_closed ?? statusById.get(s.id)?.is_closed });
@@ -187,15 +167,6 @@ export function IssueModal(props: Props) {
     }
   };
 
-  const cfNames = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const f of issue?.custom_fields ?? []) m.set(String(f.id), f.name);
-    return m;
-  }, [issue]);
-
-  const journals = issue?.journals ?? [];
-  const comments = journals.filter((j) => j.notes);
-  const history = journals.filter((j) => j.details.length > 0);
   const timeEntries = timeSWR.data ?? [];
 
   const relatedById = new Map((relatedSWR.data ?? []).map((i) => [i.id, i]));
@@ -220,17 +191,6 @@ export function IssueModal(props: Props) {
 
   const subtasks = subtasksSWR.data ?? [];
   const subDone = subtasks.filter((s) => withClosed(s.status).is_closed).length;
-
-  const detailValue = (d: Journal['details'][number]): string => {
-    const fieldName =
-      d.property === 'cf' ? cfNames.get(d.name) ?? `Поле ${d.name}` : FIELD_RU[d.name] ?? d.name;
-    const resolve = (v?: string | null) => {
-      if (v == null || v === '') return '—';
-      if (d.name === 'status_id') return statusById.get(Number(v))?.name ?? v;
-      return v.length > 60 ? v.slice(0, 60) + '…' : v;
-    };
-    return `${fieldName}: ${resolve(d.old_value)} → ${resolve(d.new_value)}`;
-  };
 
   const statusOptions: IssueStatus[] = issue
     ? issue.allowed_statuses !== undefined
@@ -289,51 +249,6 @@ export function IssueModal(props: Props) {
       </a>
     );
   };
-
-  const commentBlock = (j: Journal, showNotes: boolean, showDetails: boolean) => (
-    <div className="comment" key={j.id}>
-      <UserLink user={j.user} nameless avatarSize={28} />
-      <div className="body">
-        <div className="head">
-          <b>{j.user.name}</b>
-          <span>{fmtDateTime(j.created_on)}</span>
-        </div>
-        {showDetails && j.details.length > 0 && (
-          <div className="changes">
-            {j.details.map((d, i) => (
-              <div key={i}>{detailValue(d)}</div>
-            ))}
-          </div>
-        )}
-        {showNotes && j.notes && <div className="notes">{j.notes}</div>}
-      </div>
-    </div>
-  );
-
-  const timeBlock = (t: TimeEntry) => (
-    <div className="comment" key={`t${t.id}`}>
-      <UserLink user={t.user} nameless avatarSize={28} />
-      <div className="body">
-        <div className="head">
-          <b>{t.user.name}</b>
-          <span>{new Date(t.spent_on).toLocaleDateString('ru-RU')}</span>
-        </div>
-        <div className="notes">
-          ⏱ {t.hours} ч{t.activity ? ` · ${t.activity.name}` : ''}
-          {t.comments ? ` — ${t.comments}` : ''}
-        </div>
-      </div>
-    </div>
-  );
-
-  const allFeed = useMemo(() => {
-    const items: { date: string; el: JSX.Element }[] = [
-      ...journals.map((j) => ({ date: j.created_on, el: commentBlock(j, true, true) })),
-      ...timeEntries.map((t) => ({ date: t.created_on, el: timeBlock(t) })),
-    ];
-    return items.sort((a, b) => a.date.localeCompare(b.date)).map((x) => x.el);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [journals, timeEntries, cfNames]);
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -419,85 +334,23 @@ export function IssueModal(props: Props) {
                 </>
               )}
 
-              <h4>Активность</h4>
-              <div className="tabs">
-                {(
-                  [
-                    ['all', 'Все'],
-                    ['comments', `Комментарии${comments.length ? ` ${comments.length}` : ''}`],
-                    ['history', 'История'],
-                    ['worklog', `Трудозатраты${timeEntries.length ? ` ${timeEntries.length}` : ''}`],
-                  ] as [Tab, string][]
-                ).map(([t, label]) => (
-                  <button key={t} className={`tab${tab === t ? ' active' : ''}`} onClick={() => setTab(t)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {tab === 'all' && allFeed}
-              {tab === 'comments' && comments.map((j) => commentBlock(j, true, false))}
-              {tab === 'history' && history.map((j) => commentBlock(j, false, true))}
-              {tab === 'worklog' && (
-                <>
-                  {timeEntries.map(timeBlock)}
-                  {canWrite && (
-                    <div className="worklog-form">
-                      <input
-                        type="number"
-                        min="0.1"
-                        step="0.1"
-                        placeholder="Часы"
-                        value={hours}
-                        onChange={(e) => setHours(e.target.value)}
-                      />
-                      <input
-                        placeholder="Комментарий к работе…"
-                        value={workComment}
-                        onChange={(e) => setWorkComment(e.target.value)}
-                        style={{ flex: 1 }}
-                      />
-                      <button
-                        className="btn-primary"
-                        style={{ marginTop: 0 }}
-                        disabled={busy || !Number(hours)}
-                        onClick={async () => {
-                          setBusy(true);
-                          setError('');
-                          try {
-                            await logTime(issueId, Number(hours), activitiesSWR.data?.[0]?.id ?? null, workComment);
-                            setHours('');
-                            setWorkComment('');
-                            timeSWR.revalidate();
-                          } catch (e) {
-                            setError(String((e as Error).message ?? e));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        Записать
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {canWrite && (tab === 'all' || tab === 'comments') && (
-                <div className="comment-form">
-                  <textarea placeholder="Добавить комментарий…" value={comment} onChange={(e) => setComment(e.target.value)} />
-                  <button
-                    className="btn-primary"
-                    disabled={busy || !comment.trim()}
-                    onClick={async () => {
-                      await mutate({ notes: comment });
-                      setComment('');
-                    }}
-                  >
-                    Отправить
-                  </button>
-                </div>
-              )}
+              <ActivityPanel
+                issue={issue}
+                statuses={statuses}
+                priorities={priorities}
+                me={me}
+                canWrite={canWrite}
+                timeEntries={timeEntries}
+                timeLoading={!timeSWR.fresh && !timeSWR.data}
+                timeError={timeSWR.error}
+                activities={activitiesSWR.data ?? []}
+                escapeEditorSignal={escapeEditorSignal}
+                onEditorStateChange={setActivityEditing}
+                onRefresh={issueSWR.revalidate}
+                onRefreshTime={timeSWR.revalidate}
+                onChanged={onChanged}
+                onOpenIssue={onOpen}
+              />
             </div>
 
             <div className="modal-right">
