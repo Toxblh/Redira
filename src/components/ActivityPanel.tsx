@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  fetchAllEmployees,
   fetchCustomFields,
   fetchIssueCategories,
   fetchProjectUsers,
   fetchTrackers,
+  fetchUserDirectory,
   fetchVersions,
   logTime,
   updateIssue,
@@ -16,9 +18,12 @@ import type { Issue, Named, Priority, TimeEntry, User, IssueStatus } from '../ty
 import { CommentItem, type CommentEditor } from './CommentItem';
 import { CreatedItem, HistoryItem } from './HistoryItem';
 import { WorklogItem } from './WorklogItem';
+import { MentionTextarea } from './MentionTextarea';
+import type { MentionUser } from './TextileContent';
 
-type Tab = 'all' | 'comments' | 'history' | 'worklog';
+type Tab = 'comments' | 'all' | 'history' | 'worklog';
 const DAY = 24 * 3600 * 1000;
+const TAB_KEY = 'redira.activityTab';
 
 interface Props {
   issue: Issue;
@@ -49,7 +54,13 @@ export function ActivityPanel(props: Props) {
     escapeEditorSignal, onEditorStateChange, onRefresh, onRefreshTime, onChanged, onOpenIssue,
   } = props;
   const [open, setOpen] = useState(true);
-  const [tab, setTab] = useState<Tab>('all');
+  const [tab, setTabState] = useState<Tab>(() => {
+    try { return (localStorage.getItem(TAB_KEY) as Tab) || 'comments'; } catch { return 'comments'; }
+  });
+  const setTab = (value: Tab) => {
+    setTabState(value);
+    try { localStorage.setItem(TAB_KEY, value); } catch { /* приватный режим — просто не запоминаем */ }
+  };
   const [editor, setEditor] = useState<CommentEditor>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [actionJournalId, setActionJournalId] = useState<number | null>(null);
@@ -84,6 +95,49 @@ export function ActivityPanel(props: Props) {
     }
     return [...map.values()];
   }, [events, issue.assigned_to, issue.author, me, usersSWR.data]);
+
+  const memberIds = useMemo(() => (usersSWR.data ?? []).map((user) => user.id), [usersSWR.data]);
+  const directorySWR = useSWR(
+    memberIds.length ? `user-directory:${issue.project.id}` : null,
+    () => fetchUserDirectory(memberIds),
+    { maxAgeMs: DAY },
+  );
+
+  // Каталог с логинами/почтой (для @упоминаний) + участники проекта как запасной источник имён
+  const mentionUsers = useMemo<MentionUser[]>(() => {
+    const byId = new Map<number, MentionUser>();
+    for (const user of directorySWR.data ?? []) byId.set(user.id, { id: user.id, name: user.name, login: user.login, email: user.email, first: user.first, last: user.last });
+    for (const user of knownUsers) {
+      if (byId.has(user.id)) continue;
+      byId.set(user.id, { id: user.id, name: `${user.lastname} ${user.firstname}`.trim() || user.login || `#${user.id}`, login: user.login, first: user.firstname, last: user.lastname });
+    }
+    return [...byId.values()];
+  }, [directorySWR.data, knownUsers]);
+  // Весь справочник сотрудников — чтобы резолвить @упоминания на не-участников проекта
+  const allEmployeesSWR = useSWR('employees:all', fetchAllEmployees, { maxAgeMs: DAY });
+  // Резолвим не только по логину, но и по «склеенному» имени в обоих порядках —
+  // ловим ручные и старые @упоминания вида @ФамилияИмя, а не только @login.
+  // Сначала весь справочник, затем участники проекта — они перекрывают (полные данные).
+  const mentionMap = useMemo(() => {
+    const map = new Map<string, MentionUser>();
+    const add = (key: string | undefined, user: MentionUser) => { if (key) map.set(key.toLowerCase(), user); };
+    const addUser = (user: MentionUser) => {
+      add(user.login, user);
+      add(user.name.replace(/\s+/g, ''), user);
+      if (user.first && user.last) {
+        add(`${user.last}${user.first}`.replace(/\s+/g, ''), user);
+        add(`${user.first}${user.last}`.replace(/\s+/g, ''), user);
+      }
+    };
+    for (const user of allEmployeesSWR.data ?? []) addUser(user);
+    for (const user of mentionUsers) addUser(user);
+    return map;
+  }, [allEmployeesSWR.data, mentionUsers]);
+  // В автодополнении показываем только тех, у кого есть логин — иначе вставим невалидное @упоминание
+  const mentionCandidates = useMemo(() => {
+    const withLogin = mentionUsers.filter((user) => user.login);
+    return withLogin.length ? withLogin : mentionUsers;
+  }, [mentionUsers]);
 
   const lookups: ActivityLookups = useMemo(() => ({
     statuses,
@@ -181,6 +235,8 @@ export function ActivityPanel(props: Props) {
       editor={editor}
       busy={editorBusy && actionJournalId === event.journalId}
       error={editor?.journalId === event.journalId ? editorError : ''}
+      mentions={mentionMap}
+      mentionUsers={mentionCandidates}
       onEditorChange={changeEditor}
       onSaveEditor={(item, active) => void saveEditor(item, active)}
       onDelete={(item) => void deleteComment(item)}
@@ -236,8 +292,8 @@ export function ActivityPanel(props: Props) {
         <>
           <div className="activity-tabs" role="tablist">
             {([
-              ['all', 'Все'],
               ['comments', `Комментарии ${comments.length}`],
+              ['all', 'Все'],
               ['history', `История ${historyEvents.length}`],
               ['worklog', `Трудозатраты ${worklogs.length}`],
             ] as [Tab, string][]).map(([value, label]) => (
@@ -264,12 +320,13 @@ export function ActivityPanel(props: Props) {
 
           {canWrite && (tab === 'all' || tab === 'comments') && (
             <div className={`new-comment-composer${commentFocused || comment ? ' expanded' : ''}`}>
-              <textarea
+              <MentionTextarea
                 value={comment}
+                users={mentionCandidates}
                 rows={commentFocused || comment ? 4 : 1}
                 placeholder="Добавить комментарий…"
                 onFocus={() => setCommentFocused(true)}
-                onChange={(event) => setComment(event.target.value)}
+                onChange={setComment}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') {
                     event.preventDefault();

@@ -1,8 +1,17 @@
-import { useMemo, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import textile from 'textile-js';
 import { proxyUrl, REDMINE_URL } from '../api';
 import type { Attachment } from '../types';
+import { ProfileCard } from './ProfileCard';
+
+export type MentionUser = { id: number; name: string; login?: string; email?: string; first?: string; last?: string };
+
+// В тексте показываем «Фамилия Имя», а не тег/логин
+function mentionLabel(user: MentionUser): string {
+  return user.first && user.last ? `${user.last} ${user.first}` : user.name;
+}
 
 const ALLOWED_TAGS = [
   'p', 'br', 'strong', 'b', 'em', 'i', 'del', 'ins', 'sub', 'sup', 'code', 'pre', 'blockquote',
@@ -10,7 +19,7 @@ const ALLOWED_TAGS = [
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'a', 'img', 'span', 'acronym', 'cite',
 ];
 const ALLOWED_ATTR = [
-  'href', 'src', 'alt', 'title', 'target', 'rel', 'colspan', 'rowspan', 'start', 'id',
+  'href', 'src', 'alt', 'title', 'target', 'rel', 'colspan', 'rowspan', 'start', 'id', 'class',
   'data-issue-id', 'data-note-id',
 ];
 
@@ -18,7 +27,44 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function linkForToken(document: Document, token: string, issueId: number, attachments: Attachment[]): Node {
+// Email-стиль цитирования Redmine («> текст», с вложенностью «> > …») textile-js не понимает,
+// поэтому сворачиваем такие блоки в настоящие <blockquote>, а содержимое рендерим рекурсивно.
+function textileWithQuotes(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const segments: { quote: boolean; lines: string[] }[] = [];
+  for (const line of lines) {
+    const match = line.match(/^>\s?(.*)$/);
+    const quote = match !== null;
+    const content = quote ? match[1] : line;
+    const last = segments[segments.length - 1];
+    if (last && last.quote === quote) last.lines.push(content);
+    else segments.push({ quote, lines: [content] });
+  }
+  if (segments.length === 1 && !segments[0].quote) return textile(text, { breaks: true }) as string;
+  return segments
+    .map((seg) => (seg.quote
+      ? `<blockquote>${textileWithQuotes(seg.lines.join('\n'))}</blockquote>`
+      : textile(seg.lines.join('\n'), { breaks: true })))
+    .join('');
+}
+
+function mentionSpan(document: Document, token: string, mentions?: Map<string, MentionUser>): Node {
+  const login = token.replace(/^@|^user:/i, '');
+  const user = mentions?.get(login.toLowerCase());
+  const span = document.createElement('span');
+  // id кодируем в class — DOMPurify (ALLOW_DATA_ATTR:false) вырезает data-*, class сохраняется
+  if (user) {
+    span.className = `mention mention-user-${user.id}`;
+    span.textContent = mentionLabel(user);
+  } else {
+    span.className = 'mention mention-plain';
+    span.textContent = `@${login}`;
+  }
+  return span;
+}
+
+function linkForToken(document: Document, token: string, issueId: number, attachments: Attachment[], mentions?: Map<string, MentionUser>): Node {
+  if (/^@|^user:/i.test(token)) return mentionSpan(document, token, mentions);
   const link = document.createElement('a');
   link.textContent = token;
   const note = token.match(/^#note-(\d+)$/i);
@@ -50,20 +96,19 @@ function linkForToken(document: Document, token: string, issueId: number, attach
     link.rel = 'noopener noreferrer';
     return link;
   }
-  const login = token.replace(/^@|^user:/i, '');
-  link.href = `${REDMINE_URL || location.origin}/users?name=${encodeURIComponent(login)}`;
+  link.href = `${REDMINE_URL || location.origin}/users?name=${encodeURIComponent(token)}`;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   return link;
 }
 
-function enrichTextLinks(root: DocumentFragment, issueId: number, attachments: Attachment[]): void {
+function enrichTextLinks(root: DocumentFragment, issueId: number, attachments: Attachment[], mentions?: Map<string, MentionUser>): void {
   const attachmentPattern = attachments.length
     ? `|${attachments.map((item) => escapeRegExp(item.filename)).sort((a, b) => b.length - a.length).join('|')}`
     : '';
   const pattern = new RegExp(
-    `(https?:\\/\\/[^\\s<>]+|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|#note-\\d+|##?\\d+(?:-\\d+)?|@[a-z0-9_.-]+|user:[a-z0-9_.-]+${attachmentPattern})`,
-    'gi',
+    `(https?:\\/\\/[^\\s<>]+|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|#note-\\d+|##?\\d+(?:-\\d+)?|@[\\p{L}\\p{N}_.-]+|user:[\\p{L}\\p{N}_.-]+${attachmentPattern})`,
+    'giu',
   );
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -81,7 +126,7 @@ function enrichTextLinks(root: DocumentFragment, issueId: number, attachments: A
     for (const match of node.data.matchAll(pattern)) {
       const index = match.index ?? 0;
       fragment.append(node.data.slice(cursor, index));
-      fragment.append(linkForToken(document, match[0], issueId, attachments));
+      fragment.append(linkForToken(document, match[0], issueId, attachments, mentions));
       cursor = index + match[0].length;
     }
     fragment.append(node.data.slice(cursor));
@@ -94,10 +139,10 @@ function attachmentForUrl(url: string, attachments: Attachment[]): Attachment | 
   return attachments.find((item) => clean === item.filename || clean.endsWith(`/${item.filename}`) || url === item.content_url);
 }
 
-export function renderTextile(text: string, issueId: number, attachments: Attachment[] = []): string {
+export function renderTextile(text: string, issueId: number, attachments: Attachment[] = [], mentions?: Map<string, MentionUser>): string {
   const template = document.createElement('template');
-  template.innerHTML = textile(text, { breaks: true });
-  enrichTextLinks(template.content, issueId, attachments);
+  template.innerHTML = textileWithQuotes(text);
+  enrichTextLinks(template.content, issueId, attachments, mentions);
   template.content.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
     const attachment = attachmentForUrl(image.getAttribute('src') ?? '', attachments);
     if (attachment) image.src = proxyUrl(attachment.content_url);
@@ -134,18 +179,63 @@ export function renderTextile(text: string, issueId: number, attachments: Attach
   return template.innerHTML;
 }
 
+function MentionPopover({ user, anchor, onClose }: { user: { id: number; name: string }; anchor: DOMRect; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener('mousedown', close);
+    window.addEventListener('scroll', onClose, true);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      window.removeEventListener('scroll', onClose, true);
+    };
+  }, [onClose]);
+
+  const width = 300;
+  const left = Math.min(anchor.left, window.innerWidth - width - 12);
+  const below = anchor.bottom + 300 < window.innerHeight;
+  const style: CSSProperties = below
+    ? { top: anchor.bottom + 6, left: Math.max(12, left) }
+    : { bottom: window.innerHeight - anchor.top + 6, left: Math.max(12, left) };
+
+  return createPortal(
+    <div className="profile-pop mention-pop" ref={ref} style={style}>
+      <ProfileCard user={user} />
+    </div>,
+    document.body,
+  );
+}
+
 interface Props {
   text: string;
   issueId: number;
   attachments?: Attachment[];
+  mentions?: Map<string, MentionUser>;
   className?: string;
   onOpenIssue: (id: number) => void;
 }
 
-export function TextileContent({ text, issueId, attachments = [], className = '', onOpenIssue }: Props) {
-  const html = useMemo(() => renderTextile(text, issueId, attachments), [attachments, issueId, text]);
+export function TextileContent({ text, issueId, attachments = [], mentions, className = '', onOpenIssue }: Props) {
+  const html = useMemo(() => renderTextile(text, issueId, attachments, mentions), [attachments, issueId, text, mentions]);
+  const [mention, setMention] = useState<{ user: { id: number; name: string }; anchor: DOMRect } | null>(null);
+
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
-    const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a');
+    const target = event.target as HTMLElement;
+    const chip = target.closest<HTMLElement>('.mention');
+    const userMatch = chip?.className.match(/mention-user-(\d+)/);
+    if (chip && userMatch) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMention({
+        user: { id: Number(userMatch[1]), name: chip.textContent?.replace(/^@/, '') ?? '' },
+        anchor: chip.getBoundingClientRect(),
+      });
+      return;
+    }
+    const link = target.closest<HTMLAnchorElement>('a');
     if (!link) return;
     const issueLink = link.getAttribute('href')?.match(/^#\/issues\/(\d+)$/);
     const noteLink = link.getAttribute('href')?.match(/^#\/issues\/\d+\/note-(\d+)$/);
@@ -157,5 +247,11 @@ export function TextileContent({ text, issueId, attachments = [], className = ''
       document.getElementById(`note-${link.dataset.noteId || noteLink?.[1]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   };
-  return <div className={`textile-content ${className}`} onClick={handleClick} dangerouslySetInnerHTML={{ __html: html }} />;
+
+  return (
+    <>
+      <div className={`textile-content ${className}`} onClick={handleClick} dangerouslySetInnerHTML={{ __html: html }} />
+      {mention && <MentionPopover user={mention.user} anchor={mention.anchor} onClose={() => setMention(null)} />}
+    </>
+  );
 }

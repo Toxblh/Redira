@@ -571,22 +571,50 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
   box-shadow: 0 1px 2px rgba(9, 30, 66, 0.12);
 }
 .activity-feed { min-width: 0; }
-.activity-item { display: flex; gap: 14px; margin: 0 0 26px; min-width: 0; scroll-margin-top: 70px; }
+.activity-item { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 32px; min-width: 0; scroll-margin-top: 70px; }
 .activity-body { flex: 1; min-width: 0; }
-.activity-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; font-size: 14px; }
+.activity-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: 14px; }
 .activity-head strong, .history-action strong { color: var(--text-darkest); }
 .activity-head time, .history-date time { color: var(--text-light); font-size: 12px; }
+/* Шапка комментария в стиле Jira: имя первой строкой, дата — второй */
+.comment-item .activity-head { flex-direction: column; align-items: flex-start; gap: 1px; margin-bottom: 9px; }
+.activity-head-main { display: inline-flex; align-items: center; gap: 6px; }
+.comment-item .activity-meta { display: inline-flex; align-items: center; gap: 8px; }
+/* Копировать ссылку — появляется при наведении, с тултипом и подтверждением */
+.copy-link-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-light); cursor: pointer;
+  opacity: 0; transition: opacity .12s, background .12s, color .12s;
+}
+.comment-item:hover .copy-link-btn, .copy-link-btn:focus-visible, .copy-link-btn.copied { opacity: 1; }
+.copy-link-btn:hover { background: var(--bg-lightest); color: var(--text-darkest); }
+.copy-tip {
+  position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  padding: 4px 8px; border-radius: 5px; background: var(--text-darkest); color: #fff;
+  font-size: 12px; line-height: 1.2; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity .12s; z-index: 50;
+}
+.copy-link-btn:hover .copy-tip, .copy-link-btn.copied .copy-tip { opacity: 1; }
 .edited-label { color: var(--text-light); font-size: 12px; }
 .private-label { padding: 2px 6px; border-radius: 4px; background: #fff7d6; color: #7a5d00; font-size: 11px; }
-.comment-actions { display: flex; flex-wrap: wrap; gap: 13px; margin-top: 9px; }
-.comment-actions button, .history-text button, .history-issue {
+/* Действия над комментарием — иконочные кнопки в стиле Jira, без синего цвета */
+.comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 0 -6px; }
+.comment-action {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-medium); cursor: pointer; transition: background .12s, color .12s;
+}
+.comment-action:hover { background: var(--bg-lightest); color: var(--text-darkest); }
+.comment-action.danger-action:hover { color: var(--danger); }
+.comment-action:disabled { opacity: .45; cursor: default; }
+.comment-action:disabled:hover { background: transparent; color: var(--text-medium); }
+.history-text button, .history-issue {
   padding: 0; border: 0; background: transparent; color: var(--primary); font-size: 12.5px; cursor: pointer;
 }
-.comment-actions button:hover, .history-text button:hover, .history-issue:hover { text-decoration: underline; }
-.comment-actions .danger-action { color: var(--danger); }
-.comment-actions button:disabled { opacity: .5; cursor: default; }
-.thread-replies { margin-left: 54px; padding-left: 18px; border-left: 2px solid var(--border-lightest); }
-.thread-replies .activity-item { margin-bottom: 22px; }
+.history-text button:hover, .history-issue:hover { text-decoration: underline; }
+.thread-replies { margin-left: 56px; padding-left: 20px; border-left: 2px solid var(--border-lightest); }
+.thread-replies .activity-item { margin-bottom: 26px; }
 
 .history-action { margin-bottom: 4px; color: var(--text-dark); font-size: 14px; }
 .history-date { margin-bottom: 10px; }
@@ -639,6 +667,35 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
 .textile-content th, .textile-content td { padding: 6px 9px; border: 1px solid var(--border-light); text-align: left; }
 .textile-content img { max-width: 100%; height: auto; }
 .textile-content a { color: var(--primary); }
+/* @упоминание — показываем «Имя Фамилия» цветом ссылки, по клику открывает карточку профиля */
+.mention {
+  color: var(--primary); font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.mention:hover { text-decoration: underline; }
+.mention-plain { color: var(--text-medium); font-weight: 400; cursor: default; }
+.mention-plain:hover { text-decoration: none; }
+
+/* Автодополнение @упоминаний в редакторе */
+.mention-input { position: relative; }
+.mention-menu {
+  position: absolute; left: 0; z-index: 600; min-width: 240px; max-width: 320px;
+  margin: 4px 0; padding: 4px; list-style: none;
+  background: #fff; border: 1px solid var(--border-lightest); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(9, 30, 66, 0.25); max-height: 240px; overflow-y: auto;
+}
+.mention-menu.down { top: 100%; }
+.mention-menu.up { bottom: 100%; }
+.mention-menu li {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: 5px; cursor: pointer; font-size: 13.5px; color: var(--text-darkest);
+}
+.mention-menu li.active { background: var(--bg-lightest); }
+.mm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-login { margin-left: auto; color: var(--text-light); font-size: 12px; }
+
+/* Карточка профиля из @упоминания рендерится в portal (в body) — fixed через inline-стили.
+   z-index выше .overlay (1000), иначе карточка прячется за модалкой задачи */
+.mention-pop { position: fixed; top: auto; left: auto; right: auto; bottom: auto; z-index: 1100; }
 
 @media (max-width: 850px) {
   .overlay { padding: 18px 10px; }

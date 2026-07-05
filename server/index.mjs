@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAvatarResolver } from './avatar.mjs';
 import { createThumbnailResolver } from './thumbnail.mjs';
+import { createDirectoryResolver } from './directory.mjs';
+import { createApiCache } from './apicache.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
@@ -41,9 +43,22 @@ app.use('/api/_avatar', createAvatarResolver(REDMINE, API_KEY));
 // Миниатюры: сначала штатный endpoint Redmine, затем локальная конвертация.
 app.use('/api/_thumbnail', createThumbnailResolver(REDMINE, API_KEY));
 
+// Справочник сотрудников (People) с кэшем на сутки — для @упоминаний и карточек профиля
+app.use('/api/_directory', createDirectoryResolver(REDMINE, API_KEY));
+
+// Кэш редких справочников (projects, trackers, statuses…): неделя + фоновое обновление за сутки
+const apiCache = createApiCache(REDMINE, API_KEY);
+
 // Прокси в Redmine: ключ добавляется здесь и не попадает в браузер
 app.use('/api', express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {
   try {
+    if (apiCache.cacheable(req.method, req.url)) {
+      const hit = await apiCache.get(req.url);
+      res.status(hit.status);
+      res.set('Content-Type', hit.contentType);
+      return res.send(hit.buf);
+    }
+
     const url = REDMINE + req.url;
     const headers = { 'Content-Type': req.headers['content-type'] || 'application/json' };
     if (API_KEY) headers['X-Redmine-API-Key'] = API_KEY;

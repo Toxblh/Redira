@@ -17,7 +17,25 @@ describe('TextileContent', () => {
     expect(open).toHaveBeenCalledWith(123);
     fireEvent.click(screen.getByText('local'));
     expect(open).toHaveBeenCalledWith(77);
-    expect(screen.getByText('@ivan')).toHaveAttribute('target', '_blank');
+    const mention = screen.getByText('@ivan');
+    expect(mention.tagName).toBe('SPAN');
+    expect(mention).toHaveClass('mention');
+  });
+
+  it('renders a resolved @mention as a named chip and nested email quotes as blockquotes', () => {
+    const mentions = new Map([['ivan', { id: 7, name: 'Иван Иванов', login: 'ivan' }]]);
+    const html = renderTextile('Прошу @ivan глянуть\n\n> > h3. Заголовок\n> > текст', 1, [], mentions);
+    expect(html).toContain('mention-user-7');
+    expect(html).toContain('>Иван Иванов<');
+    expect(html).toContain('<blockquote><blockquote>');
+    expect(html).toContain('<h3>');
+  });
+
+  it('resolves a Cyrillic @mention token to a clickable named chip', () => {
+    const mentions = new Map([['пальгуновантон', { id: 9, name: 'Пальгунов Антон', login: 'palgunovao', first: 'Антон', last: 'Пальгунов' }]]);
+    const html = renderTextile('Привет @ПальгуновАнтон!', 1, [], mentions);
+    expect(html).toContain('mention-user-9');
+    expect(html).toContain('>Пальгунов Антон<');
   });
 
   it('removes scripts, event handlers, styles and javascript URLs', () => {

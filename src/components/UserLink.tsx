@@ -1,19 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { fetchPerson, REDMINE_URL } from '../api';
-import { useSWR } from '../swr';
 import type { Named } from '../types';
 import { Avatar } from './Avatar';
+import { ProfileCard } from './ProfileCard';
 
 /** Имя + аватар; по клику — карточка профиля (email, должность, отдел) */
 export function UserLink({ user, avatarSize = 24, nameless = false }: { user: Named; avatarSize?: number; nameless?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const { data: p, error } = useSWR(
-    open ? `person:${user.id}` : null,
-    () => fetchPerson(user.id),
-    { maxAgeMs: 30 * 60 * 1000 },
-  );
 
   useEffect(() => {
     if (!open) return;
@@ -47,26 +41,7 @@ export function UserLink({ user, avatarSize = 24, nameless = false }: { user: Na
       </button>
       {open && (
         <div className="profile-pop" ref={popRef}>
-          <div className="profile-head">
-            <Avatar name={user.name} userId={user.id} size={56} />
-            <div className="profile-title">
-              {p ? `${p.lastname} ${p.firstname}${p.middlename ? ' ' + p.middlename : ''}` : user.name}
-            </div>
-          </div>
-          <div className="profile-body">
-            {p?.job_title && <div className="profile-row"><b>{p.job_title}</b></div>}
-            {p?.department && <div className="profile-row">{p.department.name}</div>}
-            {p?.email && (
-              <div className="profile-row">
-                ✉ <a href={`mailto:${p.email}`}>{p.email}</a>
-              </div>
-            )}
-            {p?.login && <div className="profile-row muted">@{p.login}</div>}
-            {error && <div className="profile-row muted">Профиль недоступен ({error})</div>}
-            <a className="profile-open" href={`${REDMINE_URL}/users/${user.id}`} target="_blank" rel="noreferrer">
-              Открыть профиль в Redmine ↗
-            </a>
-          </div>
+          <ProfileCard user={user} />
         </div>
       )}
     </span>

@@ -79,6 +79,61 @@ export function SearchIcon() {
   );
 }
 
+// Действия над комментарием — в стиле Jira: тонкие штриховые иконки на currentColor
+export function ReplyIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M6.5 4L3 7.3l3.5 3.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3.4 7.3H9c2.2 0 3.6 1.4 3.6 3.5V12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function EditIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M10.6 3.1l2.3 2.3-7 7-3 .7.7-3 7-7z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M9.4 4.3l2.3 2.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.5 4.5h9M6.5 4.5V3.2h3v1.3M5 4.5l.6 8h4.8l.6-8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function ShareIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="4" cy="8" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11.5" cy="4" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11.5" cy="12" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.5 7.1l4.5-2.3M5.5 8.9l4.5 2.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function LinkIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M6.5 9.5l3-3M7 4.6l.9-.9a2.6 2.6 0 013.7 3.7l-.9.9M9 11.4l-.9.9a2.6 2.6 0 01-3.7-3.7l.9-.9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function CheckCircleIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="7" fill="#4f9d33" />
+      <path d="M4.7 8.2l2.1 2.1 4.3-4.4" stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function BoardGlyph() {
   return (
     <svg width="22" height="22" viewBox="0 0 22 22" fill="none">

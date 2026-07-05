@@ -10,6 +10,7 @@ import type {
   User,
   Version,
 } from './types';
+import { writeCache } from './swr';
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -255,6 +256,63 @@ export async function fetchProjectUsers(projectId: number): Promise<User[]> {
     if (offset + r.memberships.length >= r.total_count) break;
   }
   return [...users.values()];
+}
+
+export interface DirectoryUser {
+  id: number;
+  name: string;
+  login?: string;
+  email?: string;
+  first?: string;
+  last?: string;
+}
+
+/**
+ * Справочник пользователей с логинами и почтой — нужен для резолва @упоминаний в имя и для автодополнения.
+ * memberships.json логинов не отдаёт, поэтому берём People через серверный /api/_directory
+ * (он ходит в Redmine один раз и кэширует на сутки — общий кэш для всех клиентов).
+ * Заодно прогреваем кэш карточек профиля (person:id), чтобы карточка открывалась без запроса.
+ */
+export async function fetchUserDirectory(memberIds: number[]): Promise<DirectoryUser[]> {
+  if (!memberIds.length) return [];
+  try {
+    const res = await fetch(`/api/_directory?ids=${memberIds.join(',')}`);
+    if (!res.ok) return [];
+    const people = await res.json() as Person[];
+    for (const person of people) writeCache(`person:${person.id}`, person);
+    return people.map((person) => ({
+      id: person.id,
+      name: `${person.lastname} ${person.firstname}${person.middlename ? ' ' + person.middlename : ''}`.trim() || person.login || `#${person.id}`,
+      login: person.login,
+      email: person.email,
+      first: person.firstname,
+      last: person.lastname,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Весь справочник сотрудников (тонкий: id/имя/логин) — чтобы резолвить @упоминания даже на тех,
+ * кто не участник проекта. Сервер собирает и кэширует список на сутки.
+ */
+export async function fetchAllEmployees(): Promise<DirectoryUser[]> {
+  try {
+    const res = await fetch('/api/_directory?all=1');
+    if (!res.ok) return [];
+    const people = await res.json() as Person[];
+    return people.map((person) => ({
+      id: person.id,
+      name: `${person.lastname} ${person.firstname}${person.middlename ? ' ' + person.middlename : ''}`.trim() || person.login || `#${person.id}`,
+      login: person.login,
+      email: person.email,
+      first: person.firstname,
+      last: person.lastname,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function updateJournal(

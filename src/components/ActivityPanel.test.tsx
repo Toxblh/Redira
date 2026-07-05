@@ -69,13 +69,14 @@ function renderPanel(extra: Partial<React.ComponentProps<typeof ActivityPanel>> 
 describe('ActivityPanel', () => {
   beforeEach(() => {
     Object.values(apiMocks).forEach((mock) => mock.mockClear());
+    localStorage.clear();
   });
 
   it('switches all four tabs without losing worklog content', () => {
     renderPanel();
-    expect(screen.getByText('создал задачу', { exact: false })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Комментарии 1' }));
     expect(screen.getByText('Исходный комментарий')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Все' }));
+    expect(screen.getByText('создал задачу', { exact: false })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'История 1' }));
     expect(screen.getByText('изменил статус', { exact: false })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Трудозатраты 1' }));

@@ -27,7 +27,7 @@ export function Avatar({ name, userId, size = 24 }: { name: string; userId?: num
     >
       {showPhoto ? (
         <img
-          src={`/api/_avatar/${userId}?size=${Math.min(size * 2, 100)}`}
+          src={`/api/_avatar/${userId}`}
           alt={name}
           onError={() => {
             noPhoto.add(userId!);

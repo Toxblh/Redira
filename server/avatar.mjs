@@ -90,7 +90,8 @@ export function createAvatarResolver(redmineBase, apiKey) {
       const buf = await upstream.arrayBuffer();
       res.statusCode = 200;
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      // Стабильный URL (без ?size=) + длинный кэш — грузим аватар один раз
+      res.setHeader('Cache-Control', 'public, max-age=86400');
       res.end(Buffer.from(buf));
     } catch (e) {
       console.error('[avatar] handle error:', e.message);
