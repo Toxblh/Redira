@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAvatarResolver } from './avatar.mjs';
+import { createThumbnailResolver } from './thumbnail.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
@@ -36,6 +37,9 @@ if (PASSWORD) {
 
 // Аватарки: /api/_avatar/<userId> -> редирект на реальную картинку плагина people
 app.use('/api/_avatar', createAvatarResolver(REDMINE, API_KEY));
+
+// Миниатюры: сначала штатный endpoint Redmine, затем локальная конвертация.
+app.use('/api/_thumbnail', createThumbnailResolver(REDMINE, API_KEY));
 
 // Прокси в Redmine: ключ добавляется здесь и не попадает в браузер
 app.use('/api', express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {

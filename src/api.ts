@@ -30,11 +30,17 @@ export function proxyUrl(url: string): string {
   return url.startsWith(REDMINE_URL) ? '/api' + url.slice(REDMINE_URL.length) : url;
 }
 
+export function thumbnailUrl(attachmentId: number, size = 300): string {
+  return `/api/_thumbnail/${attachmentId}?size=${size}`;
+}
+
 // Жёлто-сине-зелёная логика Jira для статусов
-export type StatusKind = 'todo' | 'inprogress' | 'done';
+export type StatusKind = 'todo' | 'inprogress' | 'done' | 'rejected';
 export function statusKind(name: string, isClosed: boolean | undefined): StatusKind {
+  const n = name.trim();
+  if (/отклон|отказ|reject|cancel|аннул|закрыт без|не принят|недейств/i.test(n)) return 'rejected';
   if (isClosed) return 'done';
-  if (/^(нов|созд|черновик|драфт|бэклог|backlog|to.?do|open|new|лид|1% лид|заявка|ожидание приёма)/i.test(name.trim()))
+  if (/^(нов|созд|черновик|драфт|бэклог|backlog|to.?do|open|new|лид|1% лид|заявка|ожидание приёма)/i.test(n))
     return 'todo';
   return 'inprogress';
 }
@@ -71,12 +77,11 @@ export async function fetchActivities(): Promise<{ id: number; name: string }[]>
 }
 
 export async function fetchMe(): Promise<User | null> {
-  try {
-    const r = await json<{ user: User }>(await fetch('/api/users/current.json'));
-    return r.user;
-  } catch {
-    return null;
-  }
+  const res = await fetch('/api/users/current.json');
+  if (res.status === 401 || res.status === 403) return null; // нет ключа — read-only режим
+  if (!res.ok) throw new Error(`fetchMe: HTTP ${res.status}`); // временная ошибка — не кэшируем
+  const r = await res.json() as { user: User };
+  return r.user;
 }
 
 export async function fetchUser(id: number): Promise<User> {
@@ -173,6 +178,21 @@ export interface SearchResult {
 }
 
 export async function searchIssues(q: string): Promise<SearchResult[]> {
+  const directId = q.trim().match(/^#?(\d+)$/)?.[1];
+  if (directId) {
+    const response = await fetch(`/api/issues/${directId}.json`);
+    if (response.ok) {
+      const { issue } = await response.json() as { issue: Issue };
+      return [{
+        id: issue.id,
+        title: `#${issue.id} ${issue.subject}`,
+        type: 'issue',
+        url: `/issues/${issue.id}`,
+        datetime: issue.updated_on,
+      }];
+    }
+  }
+
   const r = await json<{ results: SearchResult[] }>(
     await fetch(`/api/search.json?q=${encodeURIComponent(q)}&issues=1&limit=10`),
   );

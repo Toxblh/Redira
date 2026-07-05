@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Attachment, Issue, IssueStatus, Journal, Priority, TimeEntry, User } from '../types';
 import {
   fetchActivities,
@@ -10,6 +10,7 @@ import {
   logTime,
   proxyUrl,
   REDMINE_URL,
+  thumbnailUrl,
   updateIssue,
 } from '../api';
 import { useSWR } from '../swr';
@@ -17,6 +18,55 @@ import { PriorityIcon, TrackerIcon } from './icons';
 import { Avatar } from './Avatar';
 import { UserLink } from './UserLink';
 import { Lozenge, LozengeSelect } from './Lozenge';
+import { OfficeViewer } from './OfficeViewer';
+import { PrioritySelect } from './PrioritySelect';
+
+const ODF_TYPES = new Set([
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/vnd.oasis.opendocument.graphics',
+]);
+const ODF_EXTS = new Set(['odt', 'ods', 'odp', 'odg', 'fodt', 'fods', 'fodp']);
+const OFFICE_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+const OFFICE_EXTS = new Set(['docx', 'pptx']);
+const THUMBNAIL_EXTS = new Set([
+  'bmp', 'gif', 'jpeg', 'jpg', 'png', 'webp', 'pdf',
+  'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'odt', 'ods', 'odp', 'odg',
+]);
+
+function AttachmentPreview({ attachment, extension }: { attachment: Attachment; extension: string }) {
+  const isImage = attachment.content_type?.startsWith('image/');
+  const canThumbnail = isImage || attachment.content_type === 'application/pdf' || THUMBNAIL_EXTS.has(extension);
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [thumbnailLoaded, setThumbnailLoaded] = useState(false);
+
+  useEffect(() => {
+    setThumbnailFailed(false);
+    setThumbnailLoaded(false);
+  }, [attachment.id]);
+
+  if (canThumbnail && !thumbnailFailed) {
+    return (
+      <>
+        {!thumbnailLoaded && <span className="attach-ext">{extension.toUpperCase()}</span>}
+        <img
+          className={`attachment-thumbnail${thumbnailLoaded ? ' loaded' : ''}`}
+          src={thumbnailUrl(attachment.id)}
+          alt=""
+          loading="lazy"
+          onLoad={() => setThumbnailLoaded(true)}
+          onError={() => setThumbnailFailed(true)}
+        />
+      </>
+    );
+  }
+  if (isImage) return <img src={proxyUrl(attachment.content_url)} alt="" loading="lazy" />;
+  return <span className="attach-ext">{extension.toUpperCase()}</span>;
+}
 
 const FIELD_RU: Record<string, string> = {
   status_id: 'Статус',
@@ -79,6 +129,18 @@ export function IssueModal(props: Props) {
   const [hours, setHours] = useState('');
   const [workComment, setWorkComment] = useState('');
   const [previewAtt, setPreviewAtt] = useState<Attachment | null>(null);
+
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (previewAtt) setPreviewAtt(null);
+      else onClose();
+    };
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  }, [onClose, previewAtt]);
 
   const statusById = useMemo(() => new Map(statuses.map((s) => [s.id, s])), [statuses]);
   const withClosed = (s: IssueStatus): IssueStatus => ({ ...s, is_closed: s.is_closed ?? statusById.get(s.id)?.is_closed });
@@ -196,14 +258,15 @@ export function IssueModal(props: Props) {
   const attachmentCard = (a: Attachment) => {
     const isImage = a.content_type?.startsWith('image/');
     const isPdf = a.content_type === 'application/pdf';
-    const canPreview = isImage || isPdf;
+    const ext = a.filename.split('.').pop()?.toLowerCase() ?? '';
+    const isOdf = ODF_TYPES.has(a.content_type ?? '') || ODF_EXTS.has(ext);
+    const isOffice = OFFICE_TYPES.has(a.content_type ?? '') || OFFICE_EXTS.has(ext);
+    const canPreview = isImage || isPdf || isOdf || isOffice;
 
     const inner = (
       <>
         <div className="attach-preview">
-          {isImage
-            ? <img src={proxyUrl(a.content_url)} alt={a.filename} loading="lazy" />
-            : <span className="attach-ext">{a.filename.split('.').pop()?.toUpperCase()}</span>}
+          <AttachmentPreview attachment={a} extension={ext} />
         </div>
         <div className="attach-name">{a.filename}</div>
         <div className="attach-meta">
@@ -455,23 +518,19 @@ export function IssueModal(props: Props) {
 
                 <div className="detail-row">
                   <span className="detail-label">Приоритет</span>
-                  <span className="detail-flex">
-                    <PriorityIcon priority={issue.priority} priorities={priorities} size={14} />
-                    {canWrite ? (
-                      <select
-                        className="inline-select"
-                        value={issue.priority.id}
-                        disabled={busy}
-                        onChange={(e) => mutate({ priority_id: Number(e.target.value) })}
-                      >
-                        {priorities.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      issue.priority.name
-                    )}
-                  </span>
+                  {canWrite ? (
+                    <PrioritySelect
+                      priority={issue.priority}
+                      priorities={priorities}
+                      disabled={busy}
+                      onSelect={(id) => mutate({ priority_id: id })}
+                    />
+                  ) : (
+                    <span className="detail-flex">
+                      <PriorityIcon priority={issue.priority} priorities={priorities} size={14} />
+                      {issue.priority.name}
+                    </span>
+                  )}
                 </div>
 
                 <div className="detail-row">
@@ -547,25 +606,32 @@ export function IssueModal(props: Props) {
         )}
       </div>
 
-      {previewAtt && (
-        <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPreviewAtt(null)}>
-          <button className="lightbox-close" onClick={() => setPreviewAtt(null)} title="Закрыть">×</button>
-          <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
-            {previewAtt.content_type?.startsWith('image/') && (
-              <img src={proxyUrl(previewAtt.content_url)} alt={previewAtt.filename} />
-            )}
-            {previewAtt.content_type === 'application/pdf' && (
-              <iframe src={proxyUrl(previewAtt.content_url)} title={previewAtt.filename} />
-            )}
-            <div className="lightbox-footer">
-              <span className="lightbox-name">{previewAtt.filename}</span>
-              <a href={proxyUrl(previewAtt.content_url)} target="_blank" rel="noreferrer">
-                Открыть ↗
-              </a>
+      {previewAtt && (() => {
+        const ext = previewAtt.filename.split('.').pop()?.toLowerCase() ?? '';
+        const isImg = previewAtt.content_type?.startsWith('image/');
+        const isPdf = previewAtt.content_type === 'application/pdf';
+        const isOdf = ODF_TYPES.has(previewAtt.content_type ?? '') || ODF_EXTS.has(ext);
+        const isOffice = OFFICE_TYPES.has(previewAtt.content_type ?? '') || OFFICE_EXTS.has(ext);
+        const proxied = proxyUrl(previewAtt.content_url);
+        // ViewerJS получает URL документа через hash; т.к. сам viewer живёт на том же хосте,
+        // передаём абсолютный URL чтобы webodf мог его загрузить через XMLHttpRequest
+        const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(proxied)}`;
+        return (
+          <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPreviewAtt(null)}>
+            <button className="lightbox-close" onClick={() => setPreviewAtt(null)} title="Закрыть">×</button>
+            <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+              {isImg && <img src={proxied} alt={previewAtt.filename} />}
+              {isPdf && <iframe src={proxied} title={previewAtt.filename} />}
+              {isOdf && <iframe src={viewerSrc} title={previewAtt.filename} className="odf-frame" />}
+              {isOffice && <OfficeViewer src={proxied} filename={previewAtt.filename} />}
+              <div className="lightbox-footer">
+                <span className="lightbox-name">{previewAtt.filename}</span>
+                <a href={proxied} target="_blank" rel="noreferrer">Скачать ↓</a>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

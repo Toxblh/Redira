@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createAvatarResolver } from './server/avatar.mjs';
+import { createThumbnailResolver } from './server/thumbnail.mjs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -12,6 +13,8 @@ export default defineConfig(({ mode }) => {
     configureServer(server) {
       const handle = createAvatarResolver(redmine, env.REDMINE_API_KEY || '');
       server.middlewares.use('/api/_avatar', (req, res) => void handle(req, res));
+      const handleThumbnail = createThumbnailResolver(redmine, env.REDMINE_API_KEY || '');
+      server.middlewares.use('/api/_thumbnail', (req, res) => void handleThumbnail(req, res));
     },
   };
 

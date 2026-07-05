@@ -1,40 +1,62 @@
-// Плагин redmine_people отдаёт аватарки по /people/avatar?id=<attachment_id>,
-// а attachment_id по API не узнать. Резолвим его один раз из HTML профиля
-// пользователя (Basic-auth с API-ключом) и кэшируем.
-// Сам /people/avatar тоже делает 302 -> /attachments/download/...,
-// поэтому стримим контент сами (не делаем 302 в браузер — он туда идёт без авторизации).
+// Резолвер аватарок redmine_people.
+//
+// Схема:
+//  1. Scrape /people/:userId — ищем <a href="/attachments/:id"> в блоке class="avatar"
+//     Это attachment_id аватарки конкретного пользователя, а не залогиненного.
+//  2. GET /attachments/:id.json  (X-Redmine-API-Key) → content_url
+//  3. GET content_url            (X-Redmine-API-Key) → байты картинки → клиент
+//
+// /people/avatar?id=… требует session-cookie и не принимает API-ключ — не используем.
+
 export function createAvatarResolver(redmineBase, apiKey) {
-  const cache = new Map(); // userId -> avatarId | null
-  const authHeader = apiKey
+  const cache = new Map(); // userId -> { attachmentId, contentUrl } | null
+
+  const keyHeader = apiKey ? { 'X-Redmine-API-Key': apiKey } : {};
+  const basicHeader = apiKey
     ? { Authorization: 'Basic ' + Buffer.from(`${apiKey}:x`).toString('base64') }
     : {};
 
   async function resolve(userId) {
     if (cache.has(userId)) return cache.get(userId);
-    let avatarId = null;
+
+    let result = null;
     try {
-      const res = await fetch(`${redmineBase}/users/${userId}`, {
-        headers: authHeader,
+      // 1. Страница профиля (people plugin)
+      const pageRes = await fetch(`${redmineBase}/people/${userId}`, {
+        headers: basicHeader,
         redirect: 'follow',
       });
-      if (res.ok) {
-        const html = await res.text();
-        const m = html.match(/people\/avatar\?id=(\d+)/);
-        if (m) avatarId = m[1];
+      if (pageRes.ok) {
+        const html = await pageRes.text();
+        // Ищем блок class="avatar" и внутри него href="/attachments/:id"
+        const avatarBlock = html.match(/class="avatar"[\s\S]{0,500}?href="\/attachments\/(\d+)"/);
+        if (avatarBlock) {
+          const attachmentId = avatarBlock[1];
+          // 2. Получаем прямую ссылку через Attachment API
+          const attRes = await fetch(`${redmineBase}/attachments/${attachmentId}.json`, {
+            headers: keyHeader,
+          });
+          if (attRes.ok) {
+            const { attachment } = await attRes.json();
+            if (attachment?.content_url) {
+              result = { attachmentId, contentUrl: attachment.content_url };
+            }
+          }
+        }
       }
-    } catch {
-      // сеть/авторизация — считаем, что аватарки нет
+    } catch (e) {
+      console.error('[avatar] resolve error:', e.message);
     }
-    cache.set(userId, avatarId);
-    return avatarId;
+
+    cache.set(userId, result);
+    return result;
   }
 
-  // Следуем редиректам вручную, сохраняя заголовок авторизации (нативный fetch
-  // при redirect:'follow' не передаёт Authorization на cross-origin редиректах).
-  async function fetchWithAuth(url, maxRedirects = 6) {
+  // Скачиваем файл с API-ключом, следуем редиректам вручную
+  async function fetchImage(url) {
     let current = url;
-    for (let i = 0; i < maxRedirects; i++) {
-      const res = await fetch(current, { headers: authHeader, redirect: 'manual' });
+    for (let i = 0; i < 6; i++) {
+      const res = await fetch(current, { headers: keyHeader, redirect: 'manual' });
       if (res.status === 301 || res.status === 302 || res.status === 307 || res.status === 308) {
         const loc = res.headers.get('location');
         if (!loc) return res;
@@ -46,27 +68,20 @@ export function createAvatarResolver(redmineBase, apiKey) {
     throw new Error('Too many redirects');
   }
 
-  /** Node http handler: /api/_avatar/<userId>?size=N — стримит реальную аватарку или 404 */
   return async function handle(req, res) {
     try {
       const parsed = new URL(req.url, 'http://x');
       const userId = parsed.pathname.match(/\/(\d+)$/)?.[1];
-      if (!userId) {
-        res.statusCode = 400;
-        return res.end();
-      }
+      if (!userId) { res.statusCode = 400; return res.end(); }
 
-      const size = parsed.searchParams.get('size') || '100';
-      const avatarId = await resolve(userId);
-
-      if (!avatarId) {
+      const info = await resolve(userId);
+      if (!info) {
         res.statusCode = 404;
         res.setHeader('Cache-Control', 'public, max-age=3600');
         return res.end();
       }
 
-      const upstream = await fetchWithAuth(`${redmineBase}/people/avatar?id=${avatarId}&size=${size}`);
-
+      const upstream = await fetchImage(info.contentUrl);
       if (!upstream.ok) {
         res.statusCode = upstream.status;
         return res.end();
@@ -78,7 +93,7 @@ export function createAvatarResolver(redmineBase, apiKey) {
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.end(Buffer.from(buf));
     } catch (e) {
-      console.error('[avatar]', e.message);
+      console.error('[avatar] handle error:', e.message);
       res.statusCode = 500;
       res.end();
     }

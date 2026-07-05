@@ -61,7 +61,7 @@ export function useSWR<T>(key: string | null, fetcher: () => Promise<T>, opts?: 
     try {
       const value = await fetcherRef.current();
       if (keyRef.current !== k) return; // ключ сменился, пока грузили
-      writeCache(k, value);
+      if (value !== null && value !== undefined) writeCache(k, value); // null не кэшируем — иначе застрянем
       setData(value);
       setFresh(true);
       setError('');

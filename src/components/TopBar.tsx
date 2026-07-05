@@ -20,16 +20,21 @@ export function TopBar({ me, onOpenIssue }: { me: User | null; onOpenIssue: (id:
       return;
     }
     setSearching(true);
+    let cancelled = false;
     timer.current = setTimeout(async () => {
       try {
-        setResults(await searchIssues(q.trim()));
+        const found = await searchIssues(q.trim());
+        if (!cancelled) setResults(found);
       } catch {
-        setResults([]);
+        if (!cancelled) setResults([]);
       } finally {
-        setSearching(false);
+        if (!cancelled) setSearching(false);
       }
     }, 350);
-    return () => clearTimeout(timer.current);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer.current);
+    };
   }, [q]);
 
   useEffect(() => {
