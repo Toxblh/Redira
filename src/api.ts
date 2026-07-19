@@ -37,6 +37,11 @@ export function thumbnailUrl(attachmentId: number, size = 300): string {
   return `/api/_thumbnail/${attachmentId}?size=${size}`;
 }
 
+/** URL для показа в браузере; в отличие от Redmine download URL не форсирует скачивание. */
+export function inlineAttachmentUrl(attachmentId: number): string {
+  return `/api/_inline/${attachmentId}`;
+}
+
 // Жёлто-сине-зелёная логика Jira для статусов
 export type StatusKind = 'todo' | 'inprogress' | 'done' | 'rejected';
 export function statusKind(name: string, isClosed: boolean | undefined): StatusKind {
@@ -49,15 +54,15 @@ export function statusKind(name: string, isClosed: boolean | undefined): StatusK
 }
 
 export async function fetchAllProjects(): Promise<Project[]> {
-  const out: Project[] = [];
-  for (let offset = 0; offset < 5000; offset += 100) {
-    const r = await json<{ projects: Project[]; total_count: number }>(
-      await fetch(`/api/projects.json?limit=100&offset=${offset}`),
-    );
-    out.push(...r.projects);
-    if (out.length >= r.total_count) break;
-  }
-  return out;
+  const first = await json<{ projects: Project[]; total_count: number }>(
+    await fetch('/api/projects.json?limit=100&offset=0'),
+  );
+  const offsets: number[] = [];
+  for (let offset = 100; offset < Math.min(first.total_count, 5000); offset += 100) offsets.push(offset);
+  const pages = await Promise.all(offsets.map(async (offset) =>
+    json<{ projects: Project[] }>(await fetch(`/api/projects.json?limit=100&offset=${offset}`)),
+  ));
+  return [...first.projects, ...pages.flatMap((page) => page.projects)];
 }
 
 export async function fetchStatuses(): Promise<IssueStatus[]> {
@@ -116,6 +121,7 @@ export async function fetchPerson(id: number): Promise<Person> {
 
 interface IssueQuery {
   projectId?: number;
+  parentId?: number;
   assignedToMe?: boolean;
   closed?: boolean;
 }
@@ -129,25 +135,71 @@ export async function fetchIssues(q: IssueQuery): Promise<{ issues: Issue[]; tot
     status_id: q.closed ? 'closed' : 'open',
   });
   if (q.projectId) params.set('project_id', String(q.projectId));
+  if (q.parentId) params.set('parent_id', String(q.parentId));
   if (q.assignedToMe) params.set('assigned_to_id', 'me');
 
-  const out: Issue[] = [];
-  let total = 0;
-  for (let offset = 0; offset < MAX_ISSUES; offset += 100) {
-    params.set('offset', String(offset));
-    const r = await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`));
-    out.push(...r.issues);
-    total = r.total_count;
-    if (out.length >= r.total_count) break;
-  }
-  return { issues: out, total };
+  params.set('offset', '0');
+  const first = await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`));
+  const offsets: number[] = [];
+  for (let offset = 100; offset < Math.min(first.total_count, MAX_ISSUES); offset += 100) offsets.push(offset);
+  const pages = await Promise.all(offsets.map(async (offset) => {
+    const pageParams = new URLSearchParams(params);
+    pageParams.set('offset', String(offset));
+    return json<IssuesResponse>(await fetch(`/api/issues.json?${pageParams}`));
+  }));
+  return { issues: [...first.issues, ...pages.flatMap((page) => page.issues)], total: first.total_count };
 }
 
 export async function fetchIssue(id: number): Promise<Issue> {
   const r = await json<{ issue: Issue }>(
-    await fetch(`/api/issues/${id}.json?include=children,relations,journals,attachments,allowed_statuses`),
+    await fetch(`/api/issues/${id}.json?include=children,relations,journals,attachments,allowed_statuses,watchers`),
   );
   return r.issue;
+}
+
+export function issueWorkflowKey(issue: Pick<Issue, 'project' | 'tracker' | 'status'>): string {
+  return `${issue.project.id}:${issue.tracker.id}:${issue.status.id}`;
+}
+
+export interface BoardWorkflow {
+  /** Разрешённые статусы для одной комбинации проект/трекер/текущий статус. */
+  transitions: Record<string, number[]>;
+  /** Объединение текущих и реально достижимых статусов — набор колонок доски. */
+  statusIds: number[];
+}
+
+/**
+ * В Redmine нет публичного project-workflow endpoint. Берём один образец каждой
+ * комбинации проект/трекер/статус и читаем allowed_statuses из issue show.
+ */
+export async function fetchBoardWorkflow(issues: Issue[]): Promise<BoardWorkflow> {
+  const representatives = new Map<string, Issue>();
+  for (const issue of issues) {
+    const key = issueWorkflowKey(issue);
+    if (!representatives.has(key)) representatives.set(key, issue);
+  }
+
+  const entries = [...representatives.entries()];
+  const transitions: Record<string, number[]> = {};
+  const statusIds = new Set(issues.map((issue) => issue.status.id));
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(6, entries.length) }, async () => {
+    while (cursor < entries.length) {
+      const [key, issue] = entries[cursor++];
+      try {
+        const response = await json<{ issue: Issue }>(
+          await fetch(`/api/issues/${issue.id}.json?include=allowed_statuses`),
+        );
+        const allowed = response.issue.allowed_statuses?.map((status) => status.id) ?? [issue.status.id];
+        transitions[key] = [...new Set([issue.status.id, ...allowed])];
+      } catch {
+        transitions[key] = [issue.status.id];
+      }
+      for (const id of transitions[key]) statusIds.add(id);
+    }
+  });
+  await Promise.all(workers);
+  return { transitions, statusIds: [...statusIds] };
 }
 
 export async function fetchSubtasks(parentId: number): Promise<Issue[]> {
@@ -224,6 +276,18 @@ export async function fetchTrackers(): Promise<Named[]> {
   return r.trackers;
 }
 
+export interface ProjectDetails extends Project {
+  trackers: Named[];
+  issue_categories?: IssueCategory[];
+}
+
+export async function fetchProjectDetails(projectId: number): Promise<ProjectDetails> {
+  const r = await json<{ project: ProjectDetails }>(
+    await fetch(`/api/projects/${projectId}.json?include=trackers,issue_categories`),
+  );
+  return r.project;
+}
+
 export async function fetchVersions(projectId: number): Promise<Version[]> {
   const r = await json<{ versions: Version[] }>(await fetch(`/api/projects/${projectId}/versions.json`));
   return r.versions;
@@ -238,11 +302,17 @@ export async function fetchIssueCategories(projectId: number): Promise<IssueCate
 
 export async function fetchProjectUsers(projectId: number): Promise<User[]> {
   const users = new Map<number, User>();
-  for (let offset = 0; offset < 5000; offset += 100) {
-    const r = await json<{
+  type MembershipPage = {
       memberships: { user?: User & { name?: string } }[];
       total_count: number;
-    }>(await fetch(`/api/projects/${projectId}/memberships.json?limit=100&offset=${offset}`));
+  };
+  const first = await json<MembershipPage>(await fetch(`/api/projects/${projectId}/memberships.json?limit=100&offset=0`));
+  const offsets: number[] = [];
+  for (let offset = 100; offset < Math.min(first.total_count, 5000); offset += 100) offsets.push(offset);
+  const rest = await Promise.all(offsets.map(async (offset) =>
+    json<MembershipPage>(await fetch(`/api/projects/${projectId}/memberships.json?limit=100&offset=${offset}`)),
+  ));
+  for (const r of [first, ...rest]) {
     for (const membership of r.memberships) {
       const user = membership.user;
       if (!user) continue;
@@ -253,9 +323,24 @@ export async function fetchProjectUsers(projectId: number): Promise<User[]> {
         lastname: user.lastname ?? nameParts[0] ?? user.login ?? `#${user.id}`,
       });
     }
-    if (offset + r.memberships.length >= r.total_count) break;
   }
-  return [...users.values()];
+  return [...users.values()].sort((a, b) =>
+    `${a.lastname} ${a.firstname}`.localeCompare(`${b.lastname} ${b.firstname}`, 'ru'),
+  );
+}
+
+export async function addWatcher(issueId: number, userId: number): Promise<void> {
+  const res = await fetch(`/api/issues/${issueId}/watchers.json`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId }),
+  });
+  if (!res.ok) throw new Error(`Не удалось добавить наблюдателя (HTTP ${res.status})`);
+}
+
+export async function removeWatcher(issueId: number, userId: number): Promise<void> {
+  const res = await fetch(`/api/issues/${issueId}/watchers/${userId}.json`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Не удалось удалить наблюдателя (HTTP ${res.status})`);
 }
 
 export interface DirectoryUser {
@@ -365,6 +450,25 @@ export async function updateIssue(
     }
     throw new Error(`Не удалось обновить задачу (HTTP ${res.status}${detail})`);
   }
+}
+
+export async function createIssue(patch: {
+  project_id: number;
+  tracker_id: number;
+  subject: string;
+  description?: string;
+  assigned_to_id?: number;
+  priority_id?: number;
+  fixed_version_id?: number;
+  estimated_hours?: number;
+  parent_issue_id?: number;
+}): Promise<Issue> {
+  const response = await json<{ issue: Issue }>(await fetch('/api/issues.json', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ issue: patch }),
+  }));
+  return response.issue;
 }
 
 export async function logTime(issueId: number, hours: number, activityId: number | null, comments: string): Promise<void> {

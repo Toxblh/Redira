@@ -5,10 +5,14 @@ import {
   fetchCustomFields,
   fetchIssue,
   fetchIssuesByIds,
+  fetchProjectUsers,
   fetchSubtasks,
   fetchTimeEntries,
+  inlineAttachmentUrl,
+  addWatcher,
   proxyUrl,
   REDMINE_URL,
+  removeWatcher,
   thumbnailUrl,
   updateIssue,
 } from '../api';
@@ -23,6 +27,7 @@ import { Lozenge, LozengeSelect } from './Lozenge';
 import { OfficeViewer } from './OfficeViewer';
 import { PrioritySelect } from './PrioritySelect';
 import { ActivityPanel } from './ActivityPanel';
+import { UserPicker } from './UserPicker';
 
 function AttachmentPreview({ attachment, extension }: { attachment: Attachment; extension: string }) {
   const { isImage, canThumbnail } = attachmentKind(attachment);
@@ -85,19 +90,25 @@ interface Props {
   onChanged: () => void;
   onOpen: (id: number) => void;
   onLoaded?: (issue: Issue) => void;
+  onOpenBoard?: (issue: Issue) => void;
+  onCreateChild?: (issue: Issue) => void;
 }
 
 export function IssueModal(props: Props) {
-  const { issueId, statuses, priorities, me, canWrite, onClose, onChanged, onOpen, onLoaded } = props;
+  const { issueId, statuses, priorities, me, canWrite, onClose, onChanged, onOpen, onLoaded, onOpenBoard, onCreateChild } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [previewAtt, setPreviewAtt] = useState<Attachment | null>(null);
   const [activityEditing, setActivityEditing] = useState(false);
   const [escapeEditorSignal, setEscapeEditorSignal] = useState(0);
+  const [peopleNeeded, setPeopleNeeded] = useState(false);
+
+  useEffect(() => setPeopleNeeded(false), [issueId]);
 
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (document.querySelector('.create-overlay')) return;
       e.preventDefault();
       e.stopPropagation();
       if (activityEditing) setEscapeEditorSignal((value) => value + 1);
@@ -113,6 +124,11 @@ export function IssueModal(props: Props) {
 
   const issueSWR = useSWR(`issue:${issueId}`, () => fetchIssue(issueId));
   const issue = issueSWR.data;
+  const membersSWR = useSWR(
+    peopleNeeded && issue ? `project:${issue.project.id}:members` : null,
+    () => fetchProjectUsers(issue!.project.id),
+    { maxAgeMs: 6 * 3600 * 1000 },
+  );
 
   // Как только известен реальный заголовок — сообщаем наверх (для списка «Недавние»)
   useEffect(() => {
@@ -154,6 +170,21 @@ export function IssueModal(props: Props) {
     try {
       await updateIssue(issueId, patch);
       refreshAll();
+    } catch (e) {
+      setError(String((e as Error).message ?? e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mutateWatcher = async (action: 'add' | 'remove', userId: number) => {
+    setBusy(true);
+    setError('');
+    try {
+      if (action === 'add') await addWatcher(issueId, userId);
+      else await removeWatcher(issueId, userId);
+      await issueSWR.revalidate();
+      onChanged();
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
@@ -258,6 +289,12 @@ export function IssueModal(props: Props) {
               <TrackerIcon tracker={issue.tracker} size={14} /> {issue.tracker.name} #{issue.id}
             </span>
           )}
+          {issue && (issue.children?.length ?? 0) > 0 && onOpenBoard && (
+            <button className="modal-top-action" onClick={() => onOpenBoard(issue)}>Доска цели</button>
+          )}
+          {issue && canWrite && onCreateChild && (
+            <button className="modal-top-action" onClick={() => onCreateChild(issue)}>+ Подзадача</button>
+          )}
           <span className="spacer" />
           {issue && (
             <LozengeSelect
@@ -353,9 +390,20 @@ export function IssueModal(props: Props) {
 
                 <div className="detail-row">
                   <span className="detail-label">Исполнитель</span>
-                  <span>
-                    {issue.assigned_to ? <UserLink user={issue.assigned_to} /> : <span className="empty">Не назначена</span>}
-                  </span>
+                  {canWrite ? (
+                    <UserPicker
+                      value={issue.assigned_to}
+                      users={membersSWR.data ?? []}
+                      loading={peopleNeeded && !membersSWR.data && !membersSWR.error}
+                      disabled={busy}
+                      allowEmpty
+                      placeholder="Не назначена"
+                      onOpen={() => setPeopleNeeded(true)}
+                      onSelect={(id) => mutate({ assigned_to_id: id })}
+                    />
+                  ) : (
+                    <span>{issue.assigned_to ? <UserLink user={issue.assigned_to} /> : <span className="empty">Не назначена</span>}</span>
+                  )}
                 </div>
                 {canWrite && me && issue.assigned_to?.id !== me.id && (
                   <button className="link-btn indent" disabled={busy} onClick={() => mutate({ assigned_to_id: me.id })}>
@@ -383,6 +431,31 @@ export function IssueModal(props: Props) {
                 <div className="detail-row">
                   <span className="detail-label">Автор</span>
                   <UserLink user={issue.author} />
+                </div>
+
+                <div className="detail-row detail-watchers">
+                  <span className="detail-label">Наблюдатели</span>
+                  <span className="watcher-list">
+                    {(issue.watchers ?? []).length === 0 && <span className="empty">Нет</span>}
+                    {(issue.watchers ?? []).map((watcher) => (
+                      <span className="watcher-chip" key={watcher.id}>
+                        <UserLink user={watcher} />
+                        {canWrite && (
+                          <button type="button" disabled={busy} title="Удалить наблюдателя" onClick={() => mutateWatcher('remove', watcher.id)}>×</button>
+                        )}
+                      </span>
+                    ))}
+                    {canWrite && (
+                      <UserPicker
+                        users={(membersSWR.data ?? []).filter((user) => !(issue.watchers ?? []).some((watcher) => watcher.id === user.id))}
+                        loading={peopleNeeded && !membersSWR.data && !membersSWR.error}
+                        disabled={busy}
+                        placeholder="+ Добавить"
+                        onOpen={() => setPeopleNeeded(true)}
+                        onSelect={(id) => mutateWatcher('add', id)}
+                      />
+                    )}
+                  </span>
                 </div>
 
                 {issue.due_date && (
@@ -454,22 +527,27 @@ export function IssueModal(props: Props) {
       </div>
 
       {previewAtt && (() => {
-        const { isImage: isImg, isPdf, isOdf, isOffice } = attachmentKind(previewAtt);
-        const proxied = proxyUrl(previewAtt.content_url);
+        const { isImage: isImg, isPdf, isOdf, isOffice, isText } = attachmentKind(previewAtt);
+        const inlineSrc = inlineAttachmentUrl(previewAtt.id);
+        const downloadSrc = proxyUrl(previewAtt.content_url);
         // ViewerJS получает URL документа через hash; т.к. сам viewer живёт на том же хосте,
         // передаём абсолютный URL чтобы webodf мог его загрузить через XMLHttpRequest
-        const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(proxied)}`;
+        const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(inlineSrc)}`;
         return (
           <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPreviewAtt(null)}>
             <button className="lightbox-close" onClick={() => setPreviewAtt(null)} title="Закрыть">×</button>
             <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
-              {isImg && <img src={proxied} alt={previewAtt.filename} />}
-              {isPdf && <iframe src={proxied} title={previewAtt.filename} />}
+              {isImg && <img src={inlineSrc} alt={previewAtt.filename} />}
+              {isPdf && <iframe src={inlineSrc} title={previewAtt.filename} />}
               {isOdf && <iframe src={viewerSrc} title={previewAtt.filename} className="odf-frame" />}
-              {isOffice && <OfficeViewer src={proxied} filename={previewAtt.filename} />}
+              {isOffice && <OfficeViewer src={inlineSrc} filename={previewAtt.filename} />}
+              {isText && <iframe src={inlineSrc} title={previewAtt.filename} />}
               <div className="lightbox-footer">
                 <span className="lightbox-name">{previewAtt.filename}</span>
-                <a href={proxied} target="_blank" rel="noreferrer">Скачать ↓</a>
+                <span className="lightbox-actions">
+                  <a href={inlineSrc} target="_blank" rel="noreferrer">Открыть ↗</a>
+                  <a href={downloadSrc} target="_blank" rel="noreferrer">Скачать ↓</a>
+                </span>
               </div>
             </div>
           </div>

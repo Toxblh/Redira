@@ -47,4 +47,9 @@ describe('TextileContent', () => {
     const html = renderTextile('!pic.png!', 1, [{ id: 2, filename: 'pic.png', filesize: 1, content_url: '/attachments/download/2/pic.png' }]);
     expect(html).toContain('/attachments/download/2/pic.png');
   });
+
+  it('opens attachment links through the inline endpoint', () => {
+    const html = renderTextile('Смотри spec.pdf', 1, [{ id: 8, filename: 'spec.pdf', filesize: 1, content_url: '/attachments/download/8/spec.pdf' }]);
+    expect(html).toContain('href="/api/_inline/8"');
+  });
 });

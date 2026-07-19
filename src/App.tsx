@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Issue, User } from './types';
-import { fetchAllProjects, fetchIssues, fetchMe, fetchPriorities, fetchStatuses, updateIssue } from './api';
+import { fetchAllProjects, fetchBoardWorkflow, fetchIssues, fetchMe, fetchPriorities, fetchStatuses, fetchVersions, issueWorkflowKey, updateIssue } from './api';
 import { pushRecent, readCache, readList, useSWR, writeCache } from './swr';
 import { Sidebar, type RecentIssue } from './components/Sidebar';
 import { Board } from './components/Board';
 import { IssueModal } from './components/IssueModal';
 import { TopBar } from './components/TopBar';
 import { Avatar } from './components/Avatar';
+import { CreateIssueModal } from './components/CreateIssueModal';
 
-type View = { kind: 'project'; projectId: number } | { kind: 'mine' };
+type View =
+  | { kind: 'project'; projectId: number }
+  | { kind: 'parent'; projectId: number; parentId: number; subject: string }
+  | { kind: 'mine' };
 
 const HOUR = 3600 * 1000;
 
@@ -28,6 +32,8 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
+  const [trackerFilter, setTrackerFilter] = useState<number | null>(null);
+  const [versionFilter, setVersionFilter] = useState<number | 'none' | null>(null);
   const [openIssueId, setOpenIssueId] = useState<number | null>(() => {
     const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
     return m ? Number(m[1]) : null;
@@ -37,6 +43,7 @@ export default function App() {
     readList<RecentIssue>('recentIssues').map((r) => (r.subject === `#${r.id}` ? { ...r, subject: '' } : r)),
   );
   const [toast, setToast] = useState('');
+  const [createContext, setCreateContext] = useState<{ projectId?: number; parent?: { id: number; subject: string } } | null>(null);
 
   // как только узнали, кто мы — стартуем с "Для вас"
   useEffect(() => {
@@ -44,11 +51,15 @@ export default function App() {
     else if (view === null && meSWR.fresh && !me && projects.length) setView({ kind: 'project', projectId: projects[0].id });
   }, [me, meSWR.fresh, projects, view]);
 
-  const viewKey = view ? (view.kind === 'mine' ? 'mine' : `p${view.projectId}`) : null;
+  const viewKey = view ? (view.kind === 'mine' ? 'mine' : view.kind === 'parent' ? `parent${view.parentId}` : `p${view.projectId}`) : null;
   const issuesSWR = useSWR(
     viewKey ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
     async () => {
-      const base = view!.kind === 'project' ? { projectId: view!.projectId } : { assignedToMe: true };
+      const base = view!.kind === 'project'
+        ? { projectId: view!.projectId }
+        : view!.kind === 'parent'
+          ? { parentId: view!.parentId }
+          : { assignedToMe: true };
       const open = await fetchIssues(base);
       if (!showClosed) return open;
       const closed = await fetchIssues({ ...base, closed: true });
@@ -57,12 +68,33 @@ export default function App() {
   );
   const issues = issuesSWR.data?.issues ?? [];
   const total = issuesSWR.data?.total ?? 0;
+  const activeProject = view && view.kind !== 'mine' ? projects.find((p) => p.id === view.projectId) ?? null : null;
+  const versionsSWR = useSWR(
+    activeProject ? `project:${activeProject.id}:versions` : null,
+    () => fetchVersions(activeProject!.id),
+    { maxAgeMs: 6 * HOUR },
+  );
+  const workflowSignature = useMemo(() => {
+    const representatives = new Map<string, number>();
+    for (const issue of issues) if (!representatives.has(issueWorkflowKey(issue))) representatives.set(issueWorkflowKey(issue), issue.id);
+    return [...representatives.entries()].sort().map(([key, id]) => `${key}=${id}`).join(',');
+  }, [issues]);
+  const workflowSWR = useSWR(
+    workflowSignature ? `board-workflow:${workflowSignature}` : null,
+    () => fetchBoardWorkflow(issues),
+    { maxAgeMs: HOUR },
+  );
 
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(''), 5000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    setTrackerFilter(null);
+    setVersionFilter(null);
+  }, [viewKey]);
 
   // Синхронизация открытой задачи с URL (back/forward)
   useEffect(() => {
@@ -102,6 +134,7 @@ export default function App() {
     );
     try {
       await updateIssue(issueId, { status_id: statusId });
+      await issuesSWR.revalidate();
     } catch (e) {
       issuesSWR.mutate(() => before);
       setToast((e as Error).message);
@@ -114,9 +147,12 @@ export default function App() {
       if (q && !(`#${i.id}`.includes(q) || i.subject.toLowerCase().includes(q))) return false;
       if (onlyMine && i.assigned_to?.id !== me?.id) return false;
       if (assigneeFilter !== null && i.assigned_to?.id !== assigneeFilter) return false;
+      if (trackerFilter !== null && i.tracker.id !== trackerFilter) return false;
+      if (versionFilter === 'none' && i.fixed_version) return false;
+      if (typeof versionFilter === 'number' && i.fixed_version?.id !== versionFilter) return false;
       return true;
     });
-  }, [issues, query, onlyMine, assigneeFilter, me]);
+  }, [issues, query, onlyMine, assigneeFilter, trackerFilter, versionFilter, me]);
 
   const boardAssignees = useMemo(() => {
     const map = new Map<number, string>();
@@ -124,12 +160,23 @@ export default function App() {
     return [...map.entries()].slice(0, 12);
   }, [issues]);
 
-  const activeProject = view?.kind === 'project' ? projects.find((p) => p.id === view.projectId) ?? null : null;
-  const hasFilters = query !== '' || onlyMine || assigneeFilter !== null;
+  const boardTrackers = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const issue of issues) map.set(issue.tracker.id, issue.tracker.name);
+    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1], 'ru'));
+  }, [issues]);
+  const hasFilters = query !== '' || onlyMine || assigneeFilter !== null || trackerFilter !== null || versionFilter !== null;
 
   return (
     <div className="app-shell">
-      <TopBar me={me} onOpenIssue={openIssue} />
+      <TopBar
+        me={me}
+        onOpenIssue={openIssue}
+        onCreate={canWrite ? () => setCreateContext({
+          projectId: activeProject?.id,
+          parent: view?.kind === 'parent' ? { id: view.parentId, subject: view.subject } : undefined,
+        }) : undefined}
+      />
       <div className="app-row">
         <Sidebar
           projects={projects}
@@ -152,11 +199,14 @@ export default function App() {
                 {activeProject.name}
               </>
             )}
+            {view?.kind === 'parent' && (
+              <><span className="sep">/</span><button className="breadcrumb-link" onClick={() => openIssue(view.parentId, view.subject)}>#{view.parentId} {view.subject}</button></>
+            )}
             <span className="sep">/</span>
             Доска
           </div>
           <h1 className="page-title">
-            {view?.kind === 'mine' ? 'Мои задачи' : activeProject?.name ?? 'Доска'}
+            {view?.kind === 'mine' ? 'Мои задачи' : view?.kind === 'parent' ? `Цель: ${view.subject}` : activeProject?.name ?? 'Доска'}
             {issuesSWR.data && (
               <span className="title-count">
                 {issues.length < total ? `${issues.length} из ${total}` : `${total}`} задач
@@ -196,6 +246,23 @@ export default function App() {
             <button className={`btn-filter${showClosed ? ' active' : ''}`} onClick={() => setShowClosed(!showClosed)}>
               Закрытые
             </button>
+            {boardTrackers.length > 1 && (
+              <select className="board-select" value={trackerFilter ?? ''} onChange={(e) => setTrackerFilter(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Все трекеры</option>
+                {boardTrackers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            )}
+            {activeProject && (versionsSWR.data?.length ?? 0) > 0 && (
+              <select
+                className="board-select"
+                value={versionFilter ?? ''}
+                onChange={(e) => setVersionFilter(e.target.value === 'none' ? 'none' : e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">Все версии / спринты</option>
+                <option value="none">Без версии</option>
+                {(versionsSWR.data ?? []).map((version) => <option key={version.id} value={version.id}>{version.name}</option>)}
+              </select>
+            )}
             {hasFilters && (
               <button
                 className="btn-filter clear"
@@ -203,6 +270,8 @@ export default function App() {
                   setQuery('');
                   setOnlyMine(false);
                   setAssigneeFilter(null);
+                  setTrackerFilter(null);
+                  setVersionFilter(null);
                 }}
               >
                 Сбросить
@@ -218,8 +287,9 @@ export default function App() {
               statuses={statuses}
               issues={visibleIssues}
               priorities={priorities}
-              showClosed={showClosed}
               canWrite={canWrite}
+              workflow={workflowSWR.data}
+              workflowLoading={!workflowSWR.data && !workflowSWR.error && issues.length > 0}
               onMove={onMove}
               onOpen={(i) => openIssue(i.id, i.subject)}
             />
@@ -241,6 +311,27 @@ export default function App() {
           onChanged={() => issuesSWR.revalidate()}
           onOpen={openIssue}
           onLoaded={onIssueLoaded}
+          onOpenBoard={(issue) => {
+            setOpenIssueId(null);
+            history.replaceState(null, '', location.pathname + location.search);
+            setView({ kind: 'parent', projectId: issue.project.id, parentId: issue.id, subject: issue.subject });
+          }}
+          onCreateChild={(issue) => setCreateContext({ projectId: issue.project.id, parent: { id: issue.id, subject: issue.subject } })}
+        />
+      )}
+
+      {createContext && (
+        <CreateIssueModal
+          projects={projects}
+          priorities={priorities}
+          initialProjectId={createContext.projectId}
+          parent={createContext.parent}
+          onClose={() => setCreateContext(null)}
+          onCreated={(id, subject) => {
+            setCreateContext(null);
+            issuesSWR.revalidate();
+            openIssue(id, subject);
+          }}
         />
       )}
 

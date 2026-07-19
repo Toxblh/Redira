@@ -38,7 +38,9 @@ export interface Issue {
   priority: Named;
   author: Named;
   assigned_to?: Named;
+  watchers?: Named[];
   parent?: { id: number };
+  fixed_version?: Version | null;
   subject: string;
   description?: string;
   done_ratio: number;
@@ -46,6 +48,8 @@ export interface Issue {
   start_date?: string | null;
   estimated_hours?: number | null;
   spent_hours?: number;
+  total_estimated_hours?: number | null;
+  total_spent_hours?: number;
   custom_fields?: CustomField[];
   created_on: string;
   updated_on: string;

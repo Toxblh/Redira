@@ -15,7 +15,7 @@ interface Props {
   projects: Project[];
   projectsReady: boolean;
   activeProjectId: number | null;
-  viewKind: 'mine' | 'project' | null;
+  viewKind: 'mine' | 'project' | 'parent' | null;
   hasMe: boolean;
   recentIssues: RecentIssue[];
   onSelectProject: (id: number) => void;
@@ -46,7 +46,7 @@ export function Sidebar(props: Props) {
   const row = (p: Project, isFav: boolean) => (
     <div className="proj-row" key={p.id}>
       <button
-        className={`proj${p.id === props.activeProjectId && props.viewKind === 'project' ? ' active' : ''}`}
+        className={`proj${p.id === props.activeProjectId && (props.viewKind === 'project' || props.viewKind === 'parent') ? ' active' : ''}`}
         onClick={() => props.onSelectProject(p.id)}
         title={p.name}
       >
@@ -68,7 +68,7 @@ export function Sidebar(props: Props) {
           <UserGlyph /> Для вас
         </button>
       )}
-      <button className={`menu-item${props.viewKind === 'project' ? ' active' : ''}`} disabled>
+      <button className={`menu-item${props.viewKind === 'project' || props.viewKind === 'parent' ? ' active' : ''}`} disabled>
         <BoardGlyph /> Доски проектов
       </button>
 

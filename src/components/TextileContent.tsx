@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import textile from 'textile-js';
-import { proxyUrl, REDMINE_URL } from '../api';
+import { inlineAttachmentUrl, proxyUrl, REDMINE_URL } from '../api';
 import type { Attachment } from '../types';
 import { ProfileCard } from './ProfileCard';
 
@@ -81,7 +81,7 @@ function linkForToken(document: Document, token: string, issueId: number, attach
   }
   const attachment = attachments.find((item) => item.filename === token);
   if (attachment) {
-    link.href = proxyUrl(attachment.content_url);
+    link.href = inlineAttachmentUrl(attachment.id);
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     return link;
@@ -150,7 +150,7 @@ export function renderTextile(text: string, issueId: number, attachments: Attach
   template.content.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((link) => {
     const originalHref = link.getAttribute('href') ?? '';
     const attachment = attachmentForUrl(originalHref, attachments);
-    if (attachment) link.href = proxyUrl(attachment.content_url);
+    if (attachment) link.href = inlineAttachmentUrl(attachment.id);
     const redmineBase = REDMINE_URL?.replace(/\/+$/, '') ?? '';
     const localPath = redmineBase && originalHref.startsWith(redmineBase)
       ? originalHref.slice(redmineBase.length)

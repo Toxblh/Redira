@@ -4,7 +4,7 @@ import type { User } from '../types';
 import { SearchIcon } from './icons';
 import { UserLink } from './UserLink';
 
-export function TopBar({ me, onOpenIssue }: { me: User | null; onOpenIssue: (id: number) => void }) {
+export function TopBar({ me, onOpenIssue, onCreate }: { me: User | null; onOpenIssue: (id: number) => void; onCreate?: () => void }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -81,6 +81,7 @@ export function TopBar({ me, onOpenIssue }: { me: User | null; onOpenIssue: (id:
           </div>
         )}
       </div>
+      {onCreate && <button className="topbar-create" onClick={onCreate}>+ Создать</button>}
       <div className="topbar-right">{me && <UserLink user={{ id: me.id, name: `${me.firstname} ${me.lastname}` }} nameless avatarSize={32} />}</div>
     </header>
   );
