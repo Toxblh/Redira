@@ -1168,3 +1168,43 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
 }
 .file-download:hover { background: var(--bg-light); color: var(--primary); }
 .wiki-create-error { margin-top: 6px; font-size: 12px; color: var(--danger); }
+
+/* ── Инлайновая ссылка на задачу (smart-link как в Jira) ─────────────────── */
+.issue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: baseline;
+  padding: 1px 8px 1px 3px;
+  margin: 0 1px;
+  border: 1px solid var(--border-lightest);
+  border-radius: 4px;
+  background: var(--bg-lightest);
+  text-decoration: none;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.issue-chip:hover { background: var(--bg-light); border-color: var(--border-light); }
+.issue-chip-tracker {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-medium);
+  background: #fff;
+  border: 1px solid var(--border-lightest);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+.issue-chip-id { font-size: 12px; font-weight: 700; color: var(--primary); }
+.issue-chip-subj {
+  font-size: 13px;
+  color: var(--text-dark);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+.issue-chip-status { flex: none; padding: 1px 6px; font-size: 10px; }
+/* закрытую задачу зачёркиваем, как в Jira */
+.issue-chip-done .issue-chip-id,
+.issue-chip-done .issue-chip-subj { text-decoration: line-through; color: var(--text-light); }
+.issue-chip-rejected .issue-chip-subj { color: var(--text-light); }

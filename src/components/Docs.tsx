@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useState, type MouseEvent } from 'react';
 import type { WikiPageSummary } from '../types';
 import { fetchWikiIndex, fetchWikiPage, saveWikiPage } from '../api';
 import { useSWR } from '../swr';
+import { useIssueLinks } from '../useIssueLinks';
 import { TextileContent } from './TextileContent';
 import { Avatar } from './Avatar';
 
@@ -68,6 +69,7 @@ export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
     () => fetchWikiPage(projectId, current!),
   );
   const page = pageSWR.data;
+  const issueLinks = useIssueLinks(page?.text ?? null);
 
   const tree = useMemo(() => buildTree(pages), [pages]);
   const filtered = useMemo(() => {
@@ -207,6 +209,7 @@ export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
                 text={linkifyWikiLinks(page.text)}
                 issueId={0}
                 attachments={page.attachments ?? []}
+                issueLinks={issueLinks}
                 className="wiki-body"
                 onOpenIssue={onOpenIssue}
               />

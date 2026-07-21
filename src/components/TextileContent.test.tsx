@@ -1,6 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { TextileContent, renderTextile } from './TextileContent';
+import { TextileContent, renderTextile, type IssueLink } from './TextileContent';
+
+const link = (over: Partial<IssueLink>): IssueLink => ({
+  id: 123,
+  tracker: 'Ошибка',
+  subject: 'Кнопка не нажимается',
+  status: { id: 1, name: 'В работе' },
+  ...over,
+});
 
 describe('TextileContent', () => {
   it('renders lists, quotes, tables and Redmine links', () => {
@@ -51,5 +59,42 @@ describe('TextileContent', () => {
   it('opens attachment links through the inline endpoint', () => {
     const html = renderTextile('Смотри spec.pdf', 1, [{ id: 8, filename: 'spec.pdf', filesize: 1, content_url: '/attachments/download/8/spec.pdf' }]);
     expect(html).toContain('href="/api/_inline/8"');
+  });
+
+  it('раскрывает #123 в smart-link с трекером, темой и статусом', () => {
+    const links = new Map([[123, link({})]]);
+    const html = renderTextile('Чинится в #123 прямо сейчас', 1, [], undefined, links);
+    expect(html).toContain('class="issue-chip issue-chip-inprogress"');
+    expect(html).toContain('>Ошибка<');
+    expect(html).toContain('>#123<');
+    expect(html).toContain('>Кнопка не нажимается<');
+    expect(html).toContain('lz-inprogress');
+    expect(html).toContain('href="#/issues/123"');
+  });
+
+  it('закрытую задачу помечает классом done (зачёркивание в CSS)', () => {
+    const links = new Map([[9, link({ id: 9, status: { id: 5, name: 'Закрыта', is_closed: true } })]]);
+    const html = renderTextile('Готово в #9', 1, [], undefined, links);
+    expect(html).toContain('issue-chip-done');
+  });
+
+  it('ссылку с подписью не превращает в чип', () => {
+    const links = new Map([[77, link({ id: 77 })]]);
+    const html = renderTextile('"смотри тут":/issues/77', 1, [], undefined, links);
+    expect(html).not.toContain('issue-chip');
+    expect(html).toContain('>смотри тут<');
+  });
+
+  it('не резолвит #123, если задачи нет в карте', () => {
+    const html = renderTextile('См. #123', 1, [], undefined, new Map());
+    expect(html).not.toContain('issue-chip');
+    expect(html).toContain('>#123<');
+  });
+
+  it('клик по чипу открывает задачу', () => {
+    const open = vi.fn();
+    render(<TextileContent text="Правим #123" issueId={1} issueLinks={new Map([[123, link({})]])} onOpenIssue={open} />);
+    fireEvent.click(screen.getByText('Кнопка не нажимается'));
+    expect(open).toHaveBeenCalledWith(123);
   });
 });

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import textile from 'textile-js';
-import { inlineAttachmentUrl, proxyUrl, REDMINE_URL } from '../api';
-import type { Attachment } from '../types';
+import { inlineAttachmentUrl, proxyUrl, REDMINE_URL, statusKind } from '../api';
+import type { Attachment, IssueStatus } from '../types';
 import { ProfileCard } from './ProfileCard';
 
 export type MentionUser = { id: number; name: string; login?: string; email?: string; first?: string; last?: string };
+export type IssueLink = { id: number; tracker: string; subject: string; status: IssueStatus };
 
 // В тексте показываем «Фамилия Имя», а не тег/логин
 function mentionLabel(user: MentionUser): string {
@@ -139,7 +140,39 @@ function attachmentForUrl(url: string, attachments: Attachment[]): Attachment | 
   return attachments.find((item) => clean === item.filename || clean.endsWith(`/${item.filename}`) || url === item.content_url);
 }
 
-export function renderTextile(text: string, issueId: number, attachments: Attachment[] = [], mentions?: Map<string, MentionUser>): string {
+/** Голую ссылку на задачу («#123») превращаем в smart-link Jira: [трекер] #id тема [статус]. */
+function fillIssueChip(anchor: HTMLAnchorElement, link: IssueLink): void {
+  const kind = statusKind(link.status.name, link.status.is_closed);
+  anchor.textContent = '';
+  anchor.className = `issue-chip issue-chip-${kind}`;
+  const part = (cls: string, text: string) => {
+    const span = anchor.ownerDocument.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    anchor.append(span);
+  };
+  part('issue-chip-tracker', link.tracker);
+  part('issue-chip-id', `#${link.id}`);
+  part('issue-chip-subj', link.subject);
+  part(`issue-chip-status lozenge lz-${kind}`, link.status.name);
+}
+
+/** Только «голые» ссылки (#123 / 123) превращаем в чип; ссылку с подписью оставляем как есть. */
+function enrichIssueChips(root: DocumentFragment, issueLinks: Map<number, IssueLink>): void {
+  root.querySelectorAll<HTMLAnchorElement>('a[href^="#/issues/"]').forEach((anchor) => {
+    const id = Number(anchor.getAttribute('href')?.match(/^#\/issues\/(\d+)$/)?.[1]);
+    const link = issueLinks.get(id);
+    if (link && /^#?\d+$/.test((anchor.textContent ?? '').trim())) fillIssueChip(anchor, link);
+  });
+}
+
+export function renderTextile(
+  text: string,
+  issueId: number,
+  attachments: Attachment[] = [],
+  mentions?: Map<string, MentionUser>,
+  issueLinks?: Map<number, IssueLink>,
+): string {
   const template = document.createElement('template');
   template.innerHTML = textileWithQuotes(text);
   enrichTextLinks(template.content, issueId, attachments, mentions);
@@ -162,6 +195,7 @@ export function renderTextile(text: string, issueId: number, attachments: Attach
       link.rel = 'noopener noreferrer';
     }
   });
+  if (issueLinks?.size) enrichIssueChips(template.content, issueLinks);
   const safe = DOMPurify.sanitize(template.innerHTML, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
@@ -214,12 +248,16 @@ interface Props {
   issueId: number;
   attachments?: Attachment[];
   mentions?: Map<string, MentionUser>;
+  issueLinks?: Map<number, IssueLink>;
   className?: string;
   onOpenIssue: (id: number) => void;
 }
 
-export function TextileContent({ text, issueId, attachments = [], mentions, className = '', onOpenIssue }: Props) {
-  const html = useMemo(() => renderTextile(text, issueId, attachments, mentions), [attachments, issueId, text, mentions]);
+export function TextileContent({ text, issueId, attachments = [], mentions, issueLinks, className = '', onOpenIssue }: Props) {
+  const html = useMemo(
+    () => renderTextile(text, issueId, attachments, mentions, issueLinks),
+    [attachments, issueId, text, mentions, issueLinks],
+  );
   const [mention, setMention] = useState<{ user: { id: number; name: string }; anchor: DOMRect } | null>(null);
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
