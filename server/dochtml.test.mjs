@@ -89,7 +89,7 @@ describe('dochtml resolver', () => {
     expect(r.body).not.toContain('src="source_html_1.png"'); // ссылки на файл не осталось
     expect(r.body).toMatch(/<meta charset="utf-8">/i);
     expect(r.body).toContain('redira-page'); // стиль «листа» A4 внедрён
-    expect(r.body).toContain('min-width:min(210mm,100%)');
+    expect(r.body).toContain('width:210mm');
   });
 
   it('второй запрос берётся из дискового кэша по digest', async () => {

@@ -17,6 +17,8 @@ const LIBRE_HTML_EXTS = new Set([
 ]);
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 const IMAGE_MIME = { png: 'image/png', gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', svg: 'image/svg+xml' };
+// Бампаем при любом изменении конвертации/стиля листа — старые .html в кэше перестают подходить
+const CACHE_VERSION = 'v3';
 
 function extension(filename = '') {
   return path.extname(filename).slice(1).toLowerCase();
@@ -75,21 +77,22 @@ const PAGE_STYLE = `/* redira-page */
 html{background:#ebecf0!important;}
 body{
   box-sizing:border-box!important;
-  width:fit-content!important;
-  min-width:min(210mm,100%)!important;
+  width:210mm!important;
+  max-width:100%!important;
   min-height:calc(100vh - 48px)!important;
   margin:24px auto!important;
-  padding:18mm 20mm!important;
+  padding:18mm 18mm!important;
   background:#fff!important;
   color:#172b4d!important;
   box-shadow:0 2px 14px rgba(9,30,66,.25)!important;
   border-radius:2px!important;
-  overflow-wrap:anywhere;
+  overflow-wrap:anywhere!important;
 }
-body>*{max-width:210mm;}
-body>table,body table{max-width:none;}
+img{max-width:100%!important;height:auto!important;}
 table{border-collapse:collapse;}
-img{max-width:100%;height:auto;}
+/* Широкие таблицы (альбомные листы Calc, большие таблицы Writer) скроллятся внутри листа,
+   а не растягивают его и не сжимаются по буквам — так документ не «разъезжается». */
+body>table{display:block;overflow-x:auto;max-width:100%;}
 `;
 
 /** Убираем meta-кодировку LibreOffice, ставим utf-8 и добавляем стиль «листа» последним, чтобы он победил. */
@@ -153,7 +156,8 @@ export function createDocHtmlResolver(redmineBase, apiKey, options = {}) {
   }
 
   function cachePath(digest) {
-    return path.join(cacheDir, `${digest}.html`);
+    // Версия в имени: при изменении пайплайна/стиля листа старый кэш инвалидируется автоматически
+    return path.join(cacheDir, `${digest}.${CACHE_VERSION}.html`);
   }
 
   async function readCache(digest) {
