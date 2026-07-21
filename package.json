@@ -13,7 +13,12 @@
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.2.3",
+    "@blocknote/core": "^0.52.1",
+    "@blocknote/mantine": "^0.52.1",
+    "@blocknote/react": "^0.52.1",
     "@hello-pangea/dnd": "^17.0.0",
+    "@mantine/core": "^8.3.11",
+    "@mantine/hooks": "^8.3.11",
     "dompurify": "^3.4.11",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",

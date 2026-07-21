@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Issue, User } from './types';
-import { fetchAllProjects, fetchBoardWorkflow, fetchIssues, fetchMe, fetchPriorities, fetchStatuses, fetchVersions, issueWorkflowKey, updateIssue } from './api';
+import { fetchAllProjects, fetchBoardWorkflow, fetchIssues, fetchMe, fetchPriorities, fetchProjectModules, fetchStatuses, fetchVersions, issueWorkflowKey, updateIssue } from './api';
 import { pushRecent, readCache, readList, useSWR, writeCache } from './swr';
 import { Sidebar, type RecentIssue } from './components/Sidebar';
 import { Board } from './components/Board';
@@ -8,13 +8,33 @@ import { IssueModal } from './components/IssueModal';
 import { TopBar } from './components/TopBar';
 import { Avatar } from './components/Avatar';
 import { CreateIssueModal } from './components/CreateIssueModal';
+import { Timeline } from './components/Timeline';
+import { Docs } from './components/Docs';
+import { Files } from './components/Files';
+
+type Tab = 'board' | 'timeline' | 'docs' | 'files';
 
 type View =
-  | { kind: 'project'; projectId: number }
+  | { kind: 'project'; projectId: number; tab: Tab }
   | { kind: 'parent'; projectId: number; parentId: number; subject: string }
   | { kind: 'mine' };
 
 const HOUR = 3600 * 1000;
+
+const TAB_LABEL: Record<Tab, string> = {
+  board: 'Доска',
+  timeline: 'Timeline',
+  docs: 'Docs',
+  files: 'Files',
+};
+
+/** Вкладка живёт только пока в проекте включён соответствующий модуль Redmine. */
+const TAB_MODULE: Record<Tab, string | null> = {
+  board: null,
+  timeline: 'gantt',
+  docs: 'wiki',
+  files: 'files',
+};
 
 export default function App() {
   const statusesSWR = useSWR('statuses', fetchStatuses, { maxAgeMs: HOUR });
@@ -48,12 +68,14 @@ export default function App() {
   // как только узнали, кто мы — стартуем с "Для вас"
   useEffect(() => {
     if (view === null && me) setView({ kind: 'mine' });
-    else if (view === null && meSWR.fresh && !me && projects.length) setView({ kind: 'project', projectId: projects[0].id });
+    else if (view === null && meSWR.fresh && !me && projects.length) setView({ kind: 'project', projectId: projects[0].id, tab: 'board' });
   }, [me, meSWR.fresh, projects, view]);
 
+  const tab: Tab = view?.kind === 'project' ? view.tab : 'board';
   const viewKey = view ? (view.kind === 'mine' ? 'mine' : view.kind === 'parent' ? `parent${view.parentId}` : `p${view.projectId}`) : null;
+  const needsIssues = tab === 'board' || tab === 'timeline';
   const issuesSWR = useSWR(
-    viewKey ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
+    viewKey && needsIssues ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
     async () => {
       const base = view!.kind === 'project'
         ? { projectId: view!.projectId }
@@ -74,6 +96,26 @@ export default function App() {
     () => fetchVersions(activeProject!.id),
     { maxAgeMs: 6 * HOUR },
   );
+  const modulesSWR = useSWR(
+    activeProject ? `project:${activeProject.id}:modules` : null,
+    () => fetchProjectModules(activeProject!.id),
+    { maxAgeMs: 24 * HOUR },
+  );
+  // Пока модули не приехали — показываем все вкладки, чтобы навигация не «прыгала»
+  const tabs = useMemo<Tab[]>(() => {
+    const enabled = modulesSWR.data;
+    return (['board', 'timeline', 'docs', 'files'] as Tab[]).filter((t) => {
+      const module = TAB_MODULE[t];
+      return module === null || !enabled || enabled.includes(module);
+    });
+  }, [modulesSWR.data]);
+
+  // Если открытая вкладка выключена в этом проекте — возвращаемся на доску
+  useEffect(() => {
+    if (view?.kind === 'project' && modulesSWR.data && !tabs.includes(view.tab)) {
+      setView({ kind: 'project', projectId: view.projectId, tab: 'board' });
+    }
+  }, [tabs, view, modulesSWR.data]);
   const workflowSignature = useMemo(() => {
     const representatives = new Map<string, number>();
     for (const issue of issues) if (!representatives.has(issueWorkflowKey(issue))) representatives.set(issueWorkflowKey(issue), issue.id);
@@ -185,7 +227,7 @@ export default function App() {
           viewKind={view?.kind ?? null}
           hasMe={!!me}
           recentIssues={recent}
-          onSelectProject={(id) => setView({ kind: 'project', projectId: id })}
+          onSelectProject={(id) => setView({ kind: 'project', projectId: id, tab })}
           onSelectMine={() => setView({ kind: 'mine' })}
           onOpenIssue={openIssue}
         />
@@ -203,11 +245,11 @@ export default function App() {
               <><span className="sep">/</span><button className="breadcrumb-link" onClick={() => openIssue(view.parentId, view.subject)}>#{view.parentId} {view.subject}</button></>
             )}
             <span className="sep">/</span>
-            Доска
+            {view?.kind === 'project' ? TAB_LABEL[view.tab] : 'Доска'}
           </div>
           <h1 className="page-title">
             {view?.kind === 'mine' ? 'Мои задачи' : view?.kind === 'parent' ? `Цель: ${view.subject}` : activeProject?.name ?? 'Доска'}
-            {issuesSWR.data && (
+            {needsIssues && issuesSWR.data && (
               <span className="title-count">
                 {issues.length < total ? `${issues.length} из ${total}` : `${total}`} задач
                 {!issuesSWR.fresh && ' · обновляю…'}
@@ -215,12 +257,27 @@ export default function App() {
             )}
           </h1>
 
+          {view?.kind === 'project' && (
+            <nav className="project-tabs">
+              {tabs.map((t) => (
+                <button
+                  key={t}
+                  className={`project-tab${view.tab === t ? ' active' : ''}`}
+                  onClick={() => setView({ kind: 'project', projectId: view.projectId, tab: t })}
+                >
+                  {TAB_LABEL[t]}
+                </button>
+              ))}
+            </nav>
+          )}
+
           {meSWR.fresh && !me && (
             <div className="readonly-note">
               Режим только для чтения: API-ключ не задан или не принят. Перетаскивание и правки отключены.
             </div>
           )}
 
+          {tab === 'board' && (
           <div className="filters">
             <div className="search-box">
               <input placeholder="Фильтр по доске…" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -278,11 +335,13 @@ export default function App() {
               </button>
             )}
           </div>
+          )}
 
-          {!issuesSWR.data && !issuesSWR.error && view && <div className="loading">Загружаю задачи…</div>}
           {!view && <div className="loading">Подключаюсь к Redmine…</div>}
-          {issuesSWR.error && !issuesSWR.data && <div className="readonly-note">⚠ {issuesSWR.error}</div>}
-          {issuesSWR.data && view && (
+          {needsIssues && !issuesSWR.data && !issuesSWR.error && view && <div className="loading">Загружаю задачи…</div>}
+          {needsIssues && issuesSWR.error && !issuesSWR.data && <div className="readonly-note">⚠ {issuesSWR.error}</div>}
+
+          {tab === 'board' && issuesSWR.data && view && (
             <Board
               statuses={statuses}
               issues={visibleIssues}
@@ -294,6 +353,20 @@ export default function App() {
               onOpen={(i) => openIssue(i.id, i.subject)}
             />
           )}
+
+          {tab === 'timeline' && issuesSWR.data && (
+            <Timeline
+              issues={issues}
+              versions={versionsSWR.data ?? []}
+              onOpen={(issue) => openIssue(issue.id, issue.subject)}
+            />
+          )}
+
+          {tab === 'docs' && activeProject && (
+            <Docs projectId={activeProject.id} canWrite={canWrite} onOpenIssue={openIssue} />
+          )}
+
+          {tab === 'files' && activeProject && <Files projectId={activeProject.id} />}
         </main>
       </div>
 

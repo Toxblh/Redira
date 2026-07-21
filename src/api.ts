@@ -6,9 +6,12 @@ import type {
   Named,
   Priority,
   Project,
+  ProjectFile,
   TimeEntry,
   User,
   Version,
+  WikiPage,
+  WikiPageSummary,
 } from './types';
 import { writeCache } from './swr';
 
@@ -279,13 +282,90 @@ export async function fetchTrackers(): Promise<Named[]> {
 export interface ProjectDetails extends Project {
   trackers: Named[];
   issue_categories?: IssueCategory[];
+  enabled_modules?: Named[];
 }
 
 export async function fetchProjectDetails(projectId: number): Promise<ProjectDetails> {
   const r = await json<{ project: ProjectDetails }>(
-    await fetch(`/api/projects/${projectId}.json?include=trackers,issue_categories`),
+    await fetch(`/api/projects/${projectId}.json?include=trackers,issue_categories,enabled_modules`),
   );
   return r.project;
+}
+
+/**
+ * Какие разделы вообще показывать у проекта. Модули включаются на уровне проекта,
+ * поэтому вкладки Timeline/Docs/Files прячем там, где Redmine их не отдаёт.
+ */
+export async function fetchProjectModules(projectId: number): Promise<string[]> {
+  const r = await json<{ project: { enabled_modules?: Named[] } }>(
+    await fetch(`/api/projects/${projectId}.json?include=enabled_modules`),
+  );
+  return (r.project.enabled_modules ?? []).map((m) => m.name);
+}
+
+// ─── Wiki (раздел Docs) ────────────────────────────────────────────────────────
+
+/** В URL Redmine хранит заголовки с подчёркиваниями, а в тексте `[[ссылки]]` — с пробелами. */
+export function wikiSlug(title: string): string {
+  return encodeURIComponent(title.trim().replace(/\s+/g, '_'));
+}
+
+export function wikiTitleFromSlug(slug: string): string {
+  return slug.replace(/_/g, ' ');
+}
+
+export async function fetchWikiIndex(projectId: number): Promise<WikiPageSummary[]> {
+  const r = await json<{ wiki_pages: WikiPageSummary[] }>(
+    await fetch(`/api/projects/${projectId}/wiki/index.json`),
+  );
+  return r.wiki_pages;
+}
+
+export async function fetchWikiPage(projectId: number, title: string): Promise<WikiPage> {
+  const r = await json<{ wiki_page: WikiPage }>(
+    await fetch(`/api/projects/${projectId}/wiki/${wikiSlug(title)}.json?include=attachments`),
+  );
+  return r.wiki_page;
+}
+
+/**
+ * Создание и обновление — один и тот же PUT. `version` включает оптимистичную блокировку
+ * Redmine: если страницу поменяли параллельно, вернётся 409, и мы не затираем чужую правку.
+ */
+export async function saveWikiPage(
+  projectId: number,
+  title: string,
+  patch: { text: string; comments?: string; version?: number },
+): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}/wiki/${wikiSlug(title)}.json`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wiki_page: patch }),
+  });
+  if (res.ok || res.status === 204) return;
+  if (res.status === 409) {
+    throw new Error('Страницу изменили, пока вы редактировали. Обновите её и перенесите правки.');
+  }
+  if (res.status === 403) throw new Error('Нет прав на редактирование этой вики-страницы.');
+  let detail = '';
+  try {
+    const body = await res.json() as { errors?: string[] };
+    if (body.errors?.length) detail = `: ${body.errors.join(', ')}`;
+  } catch {
+    /* Redmine часто отвечает пустым телом */
+  }
+  throw new Error(`Не удалось сохранить страницу (HTTP ${res.status}${detail})`);
+}
+
+// ─── Files ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Модуль «Файлы». `documents.json` на проверенном инстансе отдаёт 403,
+ * поэтому раздел Files строим именно на files.json.
+ */
+export async function fetchProjectFiles(projectId: number): Promise<ProjectFile[]> {
+  const r = await json<{ files: ProjectFile[] }>(await fetch(`/api/projects/${projectId}/files.json`));
+  return r.files;
 }
 
 export async function fetchVersions(projectId: number): Promise<Version[]> {

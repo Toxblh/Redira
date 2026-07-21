@@ -89,6 +89,8 @@ export interface JournalDetail {
 
 export interface Version extends Named {
   status?: string;
+  /** Дата выпуска — веха на Timeline. */
+  due_date?: string | null;
 }
 
 export interface IssueCategory extends Named {
@@ -103,6 +105,38 @@ export interface Attachment {
   content_url: string;
   created_on?: string;
   author?: Named;
+}
+
+/** Строка из /projects/:id/wiki/index.json — без текста, только дерево и версии. */
+export interface WikiPageSummary {
+  title: string;
+  parent?: { title: string };
+  version: number;
+  created_on: string;
+  updated_on: string;
+}
+
+/** Полная страница из /projects/:id/wiki/:title.json. Текст в разметке инстанса (у нас Textile). */
+export interface WikiPage extends WikiPageSummary {
+  text: string;
+  author?: Named;
+  comments?: string;
+  attachments?: Attachment[];
+}
+
+/** Файл из /projects/:id/files.json — модуль «Файлы», он же «Документы» в UI Redmine. */
+export interface ProjectFile {
+  id: number;
+  filename: string;
+  filesize: number;
+  content_type?: string;
+  description?: string;
+  content_url: string;
+  author?: Named;
+  created_on: string;
+  digest?: string;
+  downloads?: number;
+  version?: Named | null;
 }
 
 export interface TimeEntry {
