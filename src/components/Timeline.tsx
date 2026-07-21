@@ -96,6 +96,7 @@ interface Props {
 export function Timeline({ issues, versions, onOpen }: Props) {
   const [zoom, setZoom] = useState<Zoom>('week');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const namesRef = useRef<HTMLDivElement>(null);
   const { rows, undated } = useMemo(() => buildRows(issues), [issues]);
 
   const range = useMemo(() => {
@@ -199,7 +200,14 @@ export function Timeline({ issues, versions, onOpen }: Props) {
       </div>
 
       <div className="timeline-grid">
-        <div className="timeline-names">
+        <div
+          className="timeline-names"
+          ref={namesRef}
+          onWheel={(e) => {
+            // колёсико над списком задач тоже крутит чарт (а он синхронит имена обратно)
+            if (scrollRef.current) scrollRef.current.scrollTop += e.deltaY;
+          }}
+        >
           <div className="timeline-names-head">Задача</div>
           {rows.map((row) => (
             <button
@@ -215,7 +223,14 @@ export function Timeline({ issues, versions, onOpen }: Props) {
           ))}
         </div>
 
-        <div className="timeline-scroll" ref={scrollRef}>
+        <div
+          className="timeline-scroll"
+          ref={scrollRef}
+          onScroll={(e) => {
+            // левая колонка с задачами прокручивается вертикально вслед за чартом
+            if (namesRef.current) namesRef.current.scrollTop = e.currentTarget.scrollTop;
+          }}
+        >
           <div className="timeline-canvas" style={{ width }}>
             <div className="timeline-head">
               <div className="timeline-months">

@@ -139,6 +139,32 @@ export interface ProjectFile {
   version?: Named | null;
 }
 
+/** Сохранённый фильтр Redmine (queries.json) — аналог Jira saved filter / доски. */
+export interface SavedQuery {
+  id: number;
+  name: string;
+  is_public: boolean;
+  project_id: number | null;
+}
+
+/** Новость проекта. Список сразу отдаёт description, поэтому детальный запрос не нужен. */
+export interface NewsItem {
+  id: number;
+  project?: Named;
+  author?: Named;
+  title: string;
+  summary?: string;
+  description?: string;
+  created_on: string;
+}
+
+/** Версия с посчитанными задачами — для страницы релизов (роадмапа). */
+export interface ReleaseVersion extends Version {
+  due_date?: string | null;
+  total: number;
+  closed: number;
+}
+
 export interface TimeEntry {
   id: number;
   user: Named;

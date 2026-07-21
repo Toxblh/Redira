@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Attachment, ProjectFile } from '../types';
 import { fetchProjectFiles, inlineAttachmentUrl, proxyUrl, thumbnailUrl } from '../api';
 import { attachmentKind } from '../attachments';
@@ -36,16 +36,28 @@ type SortKey = 'date' | 'name' | 'size' | 'downloads';
 
 interface Props {
   projectId: number;
+  /** id открытого файла из URL. */
+  openFileId: number | null;
+  onOpenFile: (id: number | null) => void;
 }
 
-export function Files({ projectId }: Props) {
+export function Files({ projectId, openFileId, onOpenFile }: Props) {
   const filesSWR = useSWR(`files:${projectId}`, () => fetchProjectFiles(projectId), { maxAgeMs: HOUR });
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('date');
-  const [preview, setPreview] = useState<Attachment | null>(null);
   const [thumbFailed, setThumbFailed] = useState<Set<number>>(new Set());
 
   const files = filesSWR.data ?? [];
+  // Предпросмотр управляется URL: файл из адреса разворачиваем в лайтбокс
+  const openFile = openFileId != null ? files.find((f) => f.id === openFileId) : undefined;
+  const preview: Attachment | null = openFile ? asAttachment(openFile) : null;
+
+  // Файл из URL есть, но не умеем показывать инлайн — чистим адрес, чтобы не завис пустой лайтбокс
+  useEffect(() => {
+    if (openFileId != null && filesSWR.data && (!openFile || !attachmentKind(asAttachment(openFile)).canPreview)) {
+      onOpenFile(null);
+    }
+  }, [openFileId, filesSWR.data, openFile, onOpenFile]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -83,7 +95,7 @@ export function Files({ projectId }: Props) {
       <div className="file-row" key={file.id}>
         <button
           className="file-main"
-          onClick={() => canPreview && setPreview(attachment)}
+          onClick={() => canPreview && onOpenFile(file.id)}
           disabled={!canPreview}
           title={canPreview ? `Открыть ${file.filename}` : file.filename}
         >
@@ -154,8 +166,8 @@ export function Files({ projectId }: Props) {
         const inlineSrc = inlineAttachmentUrl(preview.id);
         const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(inlineSrc)}`;
         return (
-          <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPreview(null)}>
-            <button className="lightbox-close" onClick={() => setPreview(null)} title="Закрыть">×</button>
+          <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && onOpenFile(null)}>
+            <button className="lightbox-close" onClick={() => onOpenFile(null)} title="Закрыть">×</button>
             <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
               {isImage && <img src={inlineSrc} alt={preview.filename} />}
               {isPdf && <iframe src={inlineSrc} title={preview.filename} />}

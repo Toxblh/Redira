@@ -4,9 +4,12 @@ import type {
   IssueCategory,
   IssuesResponse,
   Named,
+  NewsItem,
   Priority,
   Project,
   ProjectFile,
+  ReleaseVersion,
+  SavedQuery,
   TimeEntry,
   User,
   Version,
@@ -127,6 +130,10 @@ interface IssueQuery {
   parentId?: number;
   assignedToMe?: boolean;
   closed?: boolean;
+  /** Сохранённый фильтр Redmine (queries.json) — сам несёт условия и сортировку. */
+  queryId?: number;
+  /** Все задачи версии (для страницы релизов); подразумевает status_id=*. */
+  fixedVersionId?: number;
 }
 
 const MAX_ISSUES = 300;
@@ -135,10 +142,14 @@ export async function fetchIssues(q: IssueQuery): Promise<{ issues: Issue[]; tot
   const params = new URLSearchParams({
     limit: '100',
     sort: 'updated_on:desc',
-    status_id: q.closed ? 'closed' : 'open',
   });
+  // query_id уже несёт свои фильтр и статусы — не навязываем status_id
+  if (q.queryId) params.set('query_id', String(q.queryId));
+  else if (q.fixedVersionId) params.set('status_id', '*');
+  else params.set('status_id', q.closed ? 'closed' : 'open');
   if (q.projectId) params.set('project_id', String(q.projectId));
   if (q.parentId) params.set('parent_id', String(q.parentId));
+  if (q.fixedVersionId) params.set('fixed_version_id', String(q.fixedVersionId));
   if (q.assignedToMe) params.set('assigned_to_id', 'me');
 
   params.set('offset', '0');
@@ -366,6 +377,46 @@ export async function saveWikiPage(
 export async function fetchProjectFiles(projectId: number): Promise<ProjectFile[]> {
   const r = await json<{ files: ProjectFile[] }>(await fetch(`/api/projects/${projectId}/files.json`));
   return r.files;
+}
+
+// ─── Filters (сохранённые фильтры) ──────────────────────────────────────────────
+
+/** Все видимые сохранённые фильтры. Для проекта показываем глобальные + этого проекта. */
+export async function fetchQueries(): Promise<SavedQuery[]> {
+  const r = await json<{ queries: SavedQuery[] }>(await fetch('/api/queries.json?limit=100'));
+  return r.queries;
+}
+
+// ─── News ────────────────────────────────────────────────────────────────────
+
+export async function fetchNews(projectId: number): Promise<NewsItem[]> {
+  const r = await json<{ news: NewsItem[] }>(
+    await fetch(`/api/projects/${projectId}/news.json?limit=50`),
+  );
+  return r.news;
+}
+
+// ─── Releases (роадмап) ────────────────────────────────────────────────────────
+
+/**
+ * Версии проекта + число всех/закрытых задач в каждой. Списочный issues.json с limit=1
+ * отдаёт total_count, поэтому прогресс считаем по нему, не выкачивая сами задачи.
+ */
+export async function fetchReleases(projectId: number): Promise<ReleaseVersion[]> {
+  const versions = await fetchVersions(projectId);
+  const counts = await Promise.all(versions.map(async (version) => {
+    const count = async (statusId: string) => {
+      const params = new URLSearchParams({ project_id: String(projectId), fixed_version_id: String(version.id), status_id: statusId, limit: '1' });
+      try {
+        return (await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`))).total_count;
+      } catch {
+        return 0;
+      }
+    };
+    const [total, closed] = await Promise.all([count('*'), count('closed')]);
+    return { ...version, total, closed };
+  }));
+  return counts;
 }
 
 export async function fetchVersions(projectId: number): Promise<Version[]> {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Issue, User } from './types';
-import { fetchAllProjects, fetchBoardWorkflow, fetchIssues, fetchMe, fetchPriorities, fetchProjectModules, fetchStatuses, fetchVersions, issueWorkflowKey, updateIssue } from './api';
-import { pushRecent, readCache, readList, useSWR, writeCache } from './swr';
+import { fetchAllProjects, fetchBoardWorkflow, fetchIssues, fetchIssuesByIds, fetchMe, fetchPriorities, fetchProjectModules, fetchStatuses, fetchVersions, issueWorkflowKey, updateIssue } from './api';
+import { pushRecent, readList, useSWR, writeCache } from './swr';
+import { useRouter, type Route, type RouterState, type Section } from './router';
 import { Sidebar, type RecentIssue } from './components/Sidebar';
 import { Board } from './components/Board';
 import { IssueModal } from './components/IssueModal';
@@ -11,29 +12,35 @@ import { CreateIssueModal } from './components/CreateIssueModal';
 import { Timeline } from './components/Timeline';
 import { Docs } from './components/Docs';
 import { Files } from './components/Files';
-
-type Tab = 'board' | 'timeline' | 'docs' | 'files';
-
-type View =
-  | { kind: 'project'; projectId: number; tab: Tab }
-  | { kind: 'parent'; projectId: number; parentId: number; subject: string }
-  | { kind: 'mine' };
+import { Filters } from './components/Filters';
+import { Releases } from './components/Releases';
+import { Activity } from './components/Activity';
+import { News } from './components/News';
 
 const HOUR = 3600 * 1000;
 
-const TAB_LABEL: Record<Tab, string> = {
+const SECTION_LABEL: Record<Section, string> = {
   board: 'Доска',
+  filters: 'Фильтры',
   timeline: 'Timeline',
+  releases: 'Релизы',
   docs: 'Docs',
   files: 'Files',
+  activity: 'Активность',
+  news: 'Новости',
 };
+const TAB_ORDER: Section[] = ['board', 'filters', 'timeline', 'releases', 'docs', 'files', 'activity', 'news'];
 
-/** Вкладка живёт только пока в проекте включён соответствующий модуль Redmine. */
-const TAB_MODULE: Record<Tab, string | null> = {
+/** Вкладка живёт, только если в проекте включён соответствующий модуль Redmine (null — всегда). */
+const SECTION_MODULE: Record<Section, string | null> = {
   board: null,
+  filters: null,
   timeline: 'gantt',
+  releases: null,
   docs: 'wiki',
   files: 'files',
+  activity: null,
+  news: 'news',
 };
 
 export default function App() {
@@ -47,41 +54,57 @@ export default function App() {
   const me: User | null = meSWR.data ?? null;
   const projects = projectsSWR.data ?? [];
 
-  const [view, setView] = useState<View | null>(() => (readCache<User | null>('me') ? { kind: 'mine' } : null));
+  const { state, push, replace } = useRouter();
+  const route = state.route;
+  const openIssueId = state.issueId;
+  const section: Section = route.kind === 'project' ? route.section : 'board';
+  const sub = route.kind === 'project' ? route.sub : null;
+
   const [showClosed, setShowClosed] = useState(false);
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
   const [trackerFilter, setTrackerFilter] = useState<number | null>(null);
   const [versionFilter, setVersionFilter] = useState<number | 'none' | null>(null);
-  const [openIssueId, setOpenIssueId] = useState<number | null>(() => {
-    const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
-    return m ? Number(m[1]) : null;
-  });
   const [recent, setRecent] = useState<RecentIssue[]>(() =>
-    // Чистим старые записи, где вместо заголовка сохранился «#id» — покажем просто #id
     readList<RecentIssue>('recentIssues').map((r) => (r.subject === `#${r.id}` ? { ...r, subject: '' } : r)),
   );
   const [toast, setToast] = useState('');
+  const [bootstrapped, setBootstrapped] = useState(false);
   const [createContext, setCreateContext] = useState<{ projectId?: number; parent?: { id: number; subject: string } } | null>(null);
 
-  // как только узнали, кто мы — стартуем с "Для вас"
+  // Read-only без ключа и без явного URL — стартуем не с «Для вас» (там нужен me), а с первого проекта
   useEffect(() => {
-    if (view === null && me) setView({ kind: 'mine' });
-    else if (view === null && meSWR.fresh && !me && projects.length) setView({ kind: 'project', projectId: projects[0].id, tab: 'board' });
-  }, [me, meSWR.fresh, projects, view]);
+    if (bootstrapped || !meSWR.fresh) return;
+    setBootstrapped(true);
+    const hash = window.location.hash;
+    const atDefault = !hash || hash === '#/my' || hash === '#/';
+    if (atDefault && !me && projects.length) {
+      replace({ route: { kind: 'project', projectId: projects[0].id, section: 'board', sub: null }, issueId: null, noteId: null });
+    }
+  }, [bootstrapped, meSWR.fresh, me, projects, replace]);
 
-  const tab: Tab = view?.kind === 'project' ? view.tab : 'board';
-  const viewKey = view ? (view.kind === 'mine' ? 'mine' : view.kind === 'parent' ? `parent${view.parentId}` : `p${view.projectId}`) : null;
-  const needsIssues = tab === 'board' || tab === 'timeline';
+  // Цель (parent): проектную привязку и тему берём из самой задачи-родителя
+  const parentId = route.kind === 'parent' ? route.parentId : null;
+  const parentSWR = useSWR(
+    parentId ? `parent-meta:${parentId}` : null,
+    async () => (await fetchIssuesByIds([parentId!]))[0] ?? null,
+  );
+  const parentIssue = parentSWR.data ?? null;
+
+  const activeProjectId = route.kind === 'project' ? route.projectId
+    : route.kind === 'parent' ? parentIssue?.project.id ?? null
+    : null;
+  const activeProject = activeProjectId != null ? projects.find((p) => p.id === activeProjectId) ?? null : null;
+
+  const needsIssues = route.kind === 'mine' || route.kind === 'parent' || (route.kind === 'project' && (section === 'board' || section === 'timeline'));
+  const viewKey = route.kind === 'mine' ? 'mine' : route.kind === 'parent' ? `parent${parentId}` : `p${route.projectId}`;
   const issuesSWR = useSWR(
-    viewKey && needsIssues ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
+    needsIssues ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
     async () => {
-      const base = view!.kind === 'project'
-        ? { projectId: view!.projectId }
-        : view!.kind === 'parent'
-          ? { parentId: view!.parentId }
-          : { assignedToMe: true };
+      const base = route.kind === 'project' ? { projectId: route.projectId }
+        : route.kind === 'parent' ? { parentId: route.parentId }
+        : { assignedToMe: true };
       const open = await fetchIssues(base);
       if (!showClosed) return open;
       const closed = await fetchIssues({ ...base, closed: true });
@@ -90,39 +113,33 @@ export default function App() {
   );
   const issues = issuesSWR.data?.issues ?? [];
   const total = issuesSWR.data?.total ?? 0;
-  const activeProject = view && view.kind !== 'mine' ? projects.find((p) => p.id === view.projectId) ?? null : null;
+
   const versionsSWR = useSWR(
     activeProject ? `project:${activeProject.id}:versions` : null,
     () => fetchVersions(activeProject!.id),
     { maxAgeMs: 6 * HOUR },
   );
   const modulesSWR = useSWR(
-    activeProject ? `project:${activeProject.id}:modules` : null,
+    activeProject && route.kind === 'project' ? `project:${activeProject.id}:modules` : null,
     () => fetchProjectModules(activeProject!.id),
     { maxAgeMs: 24 * HOUR },
   );
   // Пока модули не приехали — показываем все вкладки, чтобы навигация не «прыгала»
-  const tabs = useMemo<Tab[]>(() => {
+  const tabs = useMemo<Section[]>(() => {
     const enabled = modulesSWR.data;
-    return (['board', 'timeline', 'docs', 'files'] as Tab[]).filter((t) => {
-      const module = TAB_MODULE[t];
+    return TAB_ORDER.filter((t) => {
+      const module = SECTION_MODULE[t];
       return module === null || !enabled || enabled.includes(module);
     });
   }, [modulesSWR.data]);
 
-  // Если открытая вкладка выключена в этом проекте — возвращаемся на доску
-  useEffect(() => {
-    if (view?.kind === 'project' && modulesSWR.data && !tabs.includes(view.tab)) {
-      setView({ kind: 'project', projectId: view.projectId, tab: 'board' });
-    }
-  }, [tabs, view, modulesSWR.data]);
   const workflowSignature = useMemo(() => {
     const representatives = new Map<string, number>();
     for (const issue of issues) if (!representatives.has(issueWorkflowKey(issue))) representatives.set(issueWorkflowKey(issue), issue.id);
     return [...representatives.entries()].sort().map(([key, id]) => `${key}=${id}`).join(',');
   }, [issues]);
   const workflowSWR = useSWR(
-    workflowSignature ? `board-workflow:${workflowSignature}` : null,
+    workflowSignature && (section === 'board') ? `board-workflow:${workflowSignature}` : null,
     () => fetchBoardWorkflow(issues),
     { maxAgeMs: HOUR },
   );
@@ -138,25 +155,32 @@ export default function App() {
     setVersionFilter(null);
   }, [viewKey]);
 
-  // Синхронизация открытой задачи с URL (back/forward)
+  // Если раздел выключен в этом проекте — уводим на доску
   useEffect(() => {
-    const handle = () => {
-      const m = window.location.hash.match(/^#\/issues\/(\d+)(?:\/note-\d+)?$/);
-      setOpenIssueId(m ? Number(m[1]) : null);
-    };
-    window.addEventListener('popstate', handle);
-    return () => window.removeEventListener('popstate', handle);
-  }, []);
+    if (route.kind === 'project' && modulesSWR.data && !tabs.includes(route.section)) {
+      replace({ route: { kind: 'project', projectId: route.projectId, section: 'board', sub: null }, issueId: null, noteId: null });
+    }
+  }, [tabs, route, modulesSWR.data, replace]);
 
   const canWrite = !!me;
 
+  // ─── Навигация ───────────────────────────────────────────────────────────────
   const openIssue = useCallback((id: number, subject?: string) => {
-    setOpenIssueId(id);
-    history.pushState(null, '', `#/issues/${id}`);
+    push({ route: state.route, issueId: id, noteId: null });
     setRecent(pushRecent('recentIssues', { id, subject: subject ?? '' }));
-  }, []);
+  }, [push, state.route]);
 
-  // Реальный заголовок часто известен только после загрузки задачи — дописываем его в «Недавние»
+  const closeIssue = useCallback(() => {
+    replace({ route: state.route, issueId: null, noteId: null });
+  }, [replace, state.route]);
+
+  const goProjectSection = (projectId: number, nextSection: Section, nextSub: string | null = null) => {
+    push({ route: { kind: 'project', projectId, section: nextSection, sub: nextSub }, issueId: null, noteId: null });
+  };
+  const setSub = (nextSub: string | null) => {
+    if (route.kind === 'project') push({ route: { ...route, sub: nextSub }, issueId: null, noteId: null });
+  };
+
   const onIssueLoaded = useCallback((issue: Issue) => {
     setRecent((cur) => {
       const idx = cur.findIndex((r) => r.id === issue.id);
@@ -171,9 +195,7 @@ export default function App() {
     const status = statuses.find((s) => s.id === statusId);
     if (!status) return;
     const before = issuesSWR.data;
-    issuesSWR.mutate((cur) =>
-      cur ? { ...cur, issues: cur.issues.map((i) => (i.id === issueId ? { ...i, status } : i)) } : cur,
-    );
+    issuesSWR.mutate((cur) => (cur ? { ...cur, issues: cur.issues.map((i) => (i.id === issueId ? { ...i, status } : i)) } : cur));
     try {
       await updateIssue(issueId, { status_id: statusId });
       await issuesSWR.revalidate();
@@ -209,6 +231,11 @@ export default function App() {
   }, [issues]);
   const hasFilters = query !== '' || onlyMine || assigneeFilter !== null || trackerFilter !== null || versionFilter !== null;
 
+  const parentSubject = parentIssue?.subject ?? '';
+  const title = route.kind === 'mine' ? 'Мои задачи'
+    : route.kind === 'parent' ? `Цель: ${parentSubject || `#${parentId}`}`
+    : activeProject?.name ?? 'Доска';
+
   return (
     <div className="app-shell">
       <TopBar
@@ -216,7 +243,7 @@ export default function App() {
         onOpenIssue={openIssue}
         onCreate={canWrite ? () => setCreateContext({
           projectId: activeProject?.id,
-          parent: view?.kind === 'parent' ? { id: view.parentId, subject: view.subject } : undefined,
+          parent: route.kind === 'parent' && parentIssue ? { id: parentIssue.id, subject: parentSubject } : undefined,
         }) : undefined}
       />
       <div className="app-row">
@@ -224,31 +251,26 @@ export default function App() {
           projects={projects}
           projectsReady={projectsSWR.fresh || projects.length > 0}
           activeProjectId={activeProject?.id ?? null}
-          viewKind={view?.kind ?? null}
+          viewKind={route.kind}
           hasMe={!!me}
           recentIssues={recent}
-          onSelectProject={(id) => setView({ kind: 'project', projectId: id, tab })}
-          onSelectMine={() => setView({ kind: 'mine' })}
+          onSelectProject={(id) => goProjectSection(id, route.kind === 'project' ? section : 'board')}
+          onSelectMine={() => push({ route: { kind: 'mine' }, issueId: null, noteId: null })}
           onOpenIssue={openIssue}
         />
 
         <main className="main">
           <div className="breadcrumbs">
             Проекты
-            {activeProject && (
-              <>
-                <span className="sep">/</span>
-                {activeProject.name}
-              </>
-            )}
-            {view?.kind === 'parent' && (
-              <><span className="sep">/</span><button className="breadcrumb-link" onClick={() => openIssue(view.parentId, view.subject)}>#{view.parentId} {view.subject}</button></>
+            {activeProject && (<><span className="sep">/</span>{activeProject.name}</>)}
+            {route.kind === 'parent' && (
+              <><span className="sep">/</span><button className="breadcrumb-link" onClick={() => parentIssue && openIssue(parentIssue.id, parentSubject)}>#{parentId} {parentSubject}</button></>
             )}
             <span className="sep">/</span>
-            {view?.kind === 'project' ? TAB_LABEL[view.tab] : 'Доска'}
+            {route.kind === 'project' ? SECTION_LABEL[section] : 'Доска'}
           </div>
           <h1 className="page-title">
-            {view?.kind === 'mine' ? 'Мои задачи' : view?.kind === 'parent' ? `Цель: ${view.subject}` : activeProject?.name ?? 'Доска'}
+            {title}
             {needsIssues && issuesSWR.data && (
               <span className="title-count">
                 {issues.length < total ? `${issues.length} из ${total}` : `${total}`} задач
@@ -257,15 +279,15 @@ export default function App() {
             )}
           </h1>
 
-          {view?.kind === 'project' && (
+          {route.kind === 'project' && (
             <nav className="project-tabs">
               {tabs.map((t) => (
                 <button
                   key={t}
-                  className={`project-tab${view.tab === t ? ' active' : ''}`}
-                  onClick={() => setView({ kind: 'project', projectId: view.projectId, tab: t })}
+                  className={`project-tab${section === t ? ' active' : ''}`}
+                  onClick={() => goProjectSection(route.projectId, t)}
                 >
-                  {TAB_LABEL[t]}
+                  {SECTION_LABEL[t]}
                 </button>
               ))}
             </nav>
@@ -277,7 +299,7 @@ export default function App() {
             </div>
           )}
 
-          {tab === 'board' && (
+          {section === 'board' && (
           <div className="filters">
             <div className="search-box">
               <input placeholder="Фильтр по доске…" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -285,24 +307,16 @@ export default function App() {
             {boardAssignees.length > 0 && (
               <div className="avatars">
                 {boardAssignees.map(([id, name]) => (
-                  <button
-                    key={id}
-                    className={`av-btn${assigneeFilter === id ? ' selected' : ''}`}
-                    onClick={() => setAssigneeFilter(assigneeFilter === id ? null : id)}
-                  >
+                  <button key={id} className={`av-btn${assigneeFilter === id ? ' selected' : ''}`} onClick={() => setAssigneeFilter(assigneeFilter === id ? null : id)}>
                     <Avatar name={name} userId={id} size={30} />
                   </button>
                 ))}
               </div>
             )}
-            {me && view?.kind === 'project' && (
-              <button className={`btn-filter${onlyMine ? ' active' : ''}`} onClick={() => setOnlyMine(!onlyMine)}>
-                Только мои
-              </button>
+            {me && route.kind === 'project' && (
+              <button className={`btn-filter${onlyMine ? ' active' : ''}`} onClick={() => setOnlyMine(!onlyMine)}>Только мои</button>
             )}
-            <button className={`btn-filter${showClosed ? ' active' : ''}`} onClick={() => setShowClosed(!showClosed)}>
-              Закрытые
-            </button>
+            <button className={`btn-filter${showClosed ? ' active' : ''}`} onClick={() => setShowClosed(!showClosed)}>Закрытые</button>
             {boardTrackers.length > 1 && (
               <select className="board-select" value={trackerFilter ?? ''} onChange={(e) => setTrackerFilter(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">Все трекеры</option>
@@ -310,38 +324,22 @@ export default function App() {
               </select>
             )}
             {activeProject && (versionsSWR.data?.length ?? 0) > 0 && (
-              <select
-                className="board-select"
-                value={versionFilter ?? ''}
-                onChange={(e) => setVersionFilter(e.target.value === 'none' ? 'none' : e.target.value ? Number(e.target.value) : null)}
-              >
+              <select className="board-select" value={versionFilter ?? ''} onChange={(e) => setVersionFilter(e.target.value === 'none' ? 'none' : e.target.value ? Number(e.target.value) : null)}>
                 <option value="">Все версии / спринты</option>
                 <option value="none">Без версии</option>
                 {(versionsSWR.data ?? []).map((version) => <option key={version.id} value={version.id}>{version.name}</option>)}
               </select>
             )}
             {hasFilters && (
-              <button
-                className="btn-filter clear"
-                onClick={() => {
-                  setQuery('');
-                  setOnlyMine(false);
-                  setAssigneeFilter(null);
-                  setTrackerFilter(null);
-                  setVersionFilter(null);
-                }}
-              >
-                Сбросить
-              </button>
+              <button className="btn-filter clear" onClick={() => { setQuery(''); setOnlyMine(false); setAssigneeFilter(null); setTrackerFilter(null); setVersionFilter(null); }}>Сбросить</button>
             )}
           </div>
           )}
 
-          {!view && <div className="loading">Подключаюсь к Redmine…</div>}
-          {needsIssues && !issuesSWR.data && !issuesSWR.error && view && <div className="loading">Загружаю задачи…</div>}
+          {needsIssues && !issuesSWR.data && !issuesSWR.error && <div className="loading">Загружаю задачи…</div>}
           {needsIssues && issuesSWR.error && !issuesSWR.data && <div className="readonly-note">⚠ {issuesSWR.error}</div>}
 
-          {tab === 'board' && issuesSWR.data && view && (
+          {section === 'board' && issuesSWR.data && (
             <Board
               statuses={statuses}
               issues={visibleIssues}
@@ -354,19 +352,58 @@ export default function App() {
             />
           )}
 
-          {tab === 'timeline' && issuesSWR.data && (
-            <Timeline
-              issues={issues}
-              versions={versionsSWR.data ?? []}
-              onOpen={(issue) => openIssue(issue.id, issue.subject)}
+          {section === 'timeline' && issuesSWR.data && (
+            <Timeline issues={issues} versions={versionsSWR.data ?? []} onOpen={(issue) => openIssue(issue.id, issue.subject)} />
+          )}
+
+          {section === 'filters' && activeProject && (
+            <Filters
+              projectId={activeProject.id}
+              queryId={sub ? Number(sub) : null}
+              onSelectQuery={(id) => setSub(id ? String(id) : null)}
+              onOpenIssue={openIssue}
             />
           )}
 
-          {tab === 'docs' && activeProject && (
-            <Docs projectId={activeProject.id} canWrite={canWrite} onOpenIssue={openIssue} />
+          {section === 'releases' && activeProject && (
+            <Releases
+              projectId={activeProject.id}
+              openVersionId={sub ? Number(sub) : null}
+              onToggleVersion={(id) => setSub(id ? String(id) : null)}
+              onOpenIssue={openIssue}
+            />
           )}
 
-          {tab === 'files' && activeProject && <Files projectId={activeProject.id} />}
+          {section === 'docs' && activeProject && (
+            <Docs
+              projectId={activeProject.id}
+              page={sub}
+              onSelectPage={(t) => setSub(t)}
+              canWrite={canWrite}
+              onOpenIssue={openIssue}
+            />
+          )}
+
+          {section === 'files' && activeProject && (
+            <Files
+              projectId={activeProject.id}
+              openFileId={sub ? Number(sub) : null}
+              onOpenFile={(id) => setSub(id ? String(id) : null)}
+            />
+          )}
+
+          {section === 'activity' && activeProject && (
+            <Activity projectId={activeProject.id} onOpen={openIssue} />
+          )}
+
+          {section === 'news' && activeProject && (
+            <News
+              projectId={activeProject.id}
+              focusId={sub ? Number(sub) : null}
+              onOpenNews={(id) => setSub(id ? String(id) : null)}
+              onOpenIssue={openIssue}
+            />
+          )}
         </main>
       </div>
 
@@ -377,18 +414,11 @@ export default function App() {
           priorities={priorities}
           me={me}
           canWrite={canWrite}
-          onClose={() => {
-            setOpenIssueId(null);
-            history.replaceState(null, '', location.pathname + location.search);
-          }}
+          onClose={closeIssue}
           onChanged={() => issuesSWR.revalidate()}
           onOpen={openIssue}
           onLoaded={onIssueLoaded}
-          onOpenBoard={(issue) => {
-            setOpenIssueId(null);
-            history.replaceState(null, '', location.pathname + location.search);
-            setView({ kind: 'parent', projectId: issue.project.id, parentId: issue.id, subject: issue.subject });
-          }}
+          onOpenBoard={(issue) => push({ route: { kind: 'parent', parentId: issue.id }, issueId: null, noteId: null })}
           onCreateChild={(issue) => setCreateContext({ projectId: issue.project.id, parent: { id: issue.id, subject: issue.subject } })}
         />
       )}
@@ -412,3 +442,6 @@ export default function App() {
     </div>
   );
 }
+
+// Реэкспорт типов навигации — на случай использования в тестах/утилитах
+export type { Route, RouterState };

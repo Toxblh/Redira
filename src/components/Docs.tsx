@@ -47,12 +47,14 @@ function formatDate(value: string): string {
 
 interface Props {
   projectId: number;
+  /** Текущая вики-страница из URL (пусто — берём стартовую). */
+  page: string | null;
+  onSelectPage: (title: string) => void;
   canWrite: boolean;
   onOpenIssue: (id: number) => void;
 }
 
-export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
-  const [title, setTitle] = useState<string | null>(null);
+export function Docs({ projectId, page: pageParam, onSelectPage, canWrite, onOpenIssue }: Props) {
   const [editing, setEditing] = useState(false);
   const [creating, setCreating] = useState('');
   const [createError, setCreateError] = useState('');
@@ -61,8 +63,8 @@ export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
   const indexSWR = useSWR(`wiki:${projectId}:index`, () => fetchWikiIndex(projectId), { maxAgeMs: HOUR });
   const pages = indexSWR.data ?? [];
 
-  // Стартовая страница: Wiki, иначе корневая, иначе первая по алфавиту
-  const current = title ?? pages.find((p) => p.title === 'Wiki')?.title ?? pages.find((p) => !p.parent)?.title ?? pages[0]?.title ?? null;
+  // Стартовая страница: из URL, иначе Wiki, иначе корневая, иначе первая по алфавиту
+  const current = pageParam ?? pages.find((p) => p.title === 'Wiki')?.title ?? pages.find((p) => !p.parent)?.title ?? pages[0]?.title ?? null;
 
   const pageSWR = useSWR(
     current ? `wiki:${projectId}:page:${current}` : null,
@@ -79,8 +81,8 @@ export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
   }, [pages, filter]);
 
   const open = (next: string) => {
-    setTitle(next);
     setEditing(false);
+    onSelectPage(next);
   };
 
   // Клик по [[вики-ссылке]] перехватываем до внутреннего обработчика TextileContent
@@ -105,7 +107,7 @@ export function Docs({ projectId, canWrite, onOpenIssue }: Props) {
     }
     setCreating('');
     await indexSWR.revalidate();
-    open(name);
+    onSelectPage(name);
     setEditing(true);
   };
 
