@@ -65,12 +65,43 @@ async function inlineImages(html, dir) {
   return out;
 }
 
-/** Приводим документ к utf-8 и одной meta-кодировке, чтобы srcDoc в iframe рендерил без кракозябр. */
-function normalizeCharset(html) {
+/**
+ * «Бумага» для превью: серый фон + белый лист как в старом JS-вьюере. LibreOffice отдаёт
+ * непрерывный поток без страниц, поэтому имитируем лист шириной A4. Портретный текст переносится
+ * по ширине листа (body > * ограничены 210mm), а широкие таблицы/альбомная ориентация растягивают
+ * сам лист — тогда iframe скроллится по горизонтали. `!important` перебивает стили LibreOffice.
+ */
+const PAGE_STYLE = `/* redira-page */
+html{background:#ebecf0!important;}
+body{
+  box-sizing:border-box!important;
+  width:fit-content!important;
+  min-width:min(210mm,100%)!important;
+  min-height:calc(100vh - 48px)!important;
+  margin:24px auto!important;
+  padding:18mm 20mm!important;
+  background:#fff!important;
+  color:#172b4d!important;
+  box-shadow:0 2px 14px rgba(9,30,66,.25)!important;
+  border-radius:2px!important;
+  overflow-wrap:anywhere;
+}
+body>*{max-width:210mm;}
+body>table,body table{max-width:none;}
+table{border-collapse:collapse;}
+img{max-width:100%;height:auto;}
+`;
+
+/** Убираем meta-кодировку LibreOffice, ставим utf-8 и добавляем стиль «листа» последним, чтобы он победил. */
+export function styleAsPage(html) {
+  const extras = `<meta charset="utf-8">\n<style>${PAGE_STYLE}</style>`;
   const stripped = html
     .replace(/<meta[^>]+charset[^>]*>/gi, '')
     .replace(/<meta[^>]+content=["'][^"']*charset=[^"']*["'][^>]*>/gi, '');
-  return stripped.replace(/<head[^>]*>/i, (head) => `${head}\n<meta charset="utf-8">`);
+  if (/<\/head>/i.test(stripped)) return stripped.replace(/<\/head>/i, `${extras}\n</head>`);
+  if (/<head[^>]*>/i.test(stripped)) return stripped.replace(/<head[^>]*>/i, (head) => `${head}\n${extras}`);
+  if (/<html[^>]*>/i.test(stripped)) return stripped.replace(/<html[^>]*>/i, (html2) => `${html2}<head>${extras}</head>`);
+  return `<head>${extras}</head>${stripped}`;
 }
 
 export function createDocHtmlResolver(redmineBase, apiKey, options = {}) {
@@ -171,7 +202,7 @@ export function createDocHtmlResolver(redmineBase, apiKey, options = {}) {
       const htmlName = (await fs.readdir(tempDir)).find((name) => name.toLowerCase().endsWith('.html'));
       if (!htmlName) throw new Error('LibreOffice did not produce HTML');
       const raw = await fs.readFile(path.join(tempDir, htmlName));
-      return normalizeCharset(await inlineImages(decodeHtml(raw), tempDir));
+      return styleAsPage(await inlineImages(decodeHtml(raw), tempDir));
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true });
     }

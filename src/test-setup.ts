@@ -4,6 +4,10 @@ import { afterEach } from 'vitest';
 
 afterEach(cleanup);
 
+// Серверные тесты (@vitest-environment node) идут без jsdom — для них этот setup не нужен
+if (typeof window === 'undefined') {
+  // no-op: DOM-окружения нет
+} else {
 if (!window.localStorage) {
   const store = new Map<string, string>();
   const mock: Storage = {
@@ -25,3 +29,4 @@ Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
   configurable: true,
   value: () => undefined,
 });
+}

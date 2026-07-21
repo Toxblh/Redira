@@ -586,7 +586,7 @@ button { font-family: inherit; }
   width: 85vw; height: 82vh;
 }
 .lightbox-content .dochtml-frame {
-  width: 85vw; height: 82vh; background: #fff;
+  width: 85vw; height: 82vh; background: #ebecf0;
 }
 .dochtml-status {
   width: 85vw; height: 82vh;
