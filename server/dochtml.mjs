@@ -86,13 +86,14 @@ body{
   color:#172b4d!important;
   box-shadow:0 2px 14px rgba(9,30,66,.25)!important;
   border-radius:2px!important;
-  overflow-wrap:anywhere!important;
+  overflow-wrap:break-word;
 }
 img{max-width:100%!important;height:auto!important;}
 table{border-collapse:collapse;}
 /* Широкие таблицы (альбомные листы Calc, большие таблицы Writer) скроллятся внутри листа,
-   а не растягивают его и не сжимаются по буквам — так документ не «разъезжается». */
-body>table{display:block;overflow-x:auto;max-width:100%;}
+   сохраняя естественную ширину, а не растягивают его и не сжимаются по буквам.
+   break-word (в отличие от anywhere) не занижает min-content ячеек, поэтому таблица не «складывается». */
+body>table{display:block;width:max-content;max-width:100%;overflow:auto;}
 `;
 
 /** Убираем meta-кодировку LibreOffice, ставим utf-8 и добавляем стиль «листа» последним, чтобы он победил. */
