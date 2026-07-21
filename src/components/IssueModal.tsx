@@ -24,7 +24,7 @@ import { PriorityIcon, TrackerIcon } from './icons';
 import { Avatar } from './Avatar';
 import { UserLink } from './UserLink';
 import { Lozenge, LozengeSelect } from './Lozenge';
-import { OfficeViewer } from './OfficeViewer';
+import { DocHtmlViewer } from './DocHtmlViewer';
 import { PrioritySelect } from './PrioritySelect';
 import { ActivityPanel } from './ActivityPanel';
 import { UserPicker } from './UserPicker';
@@ -527,20 +527,16 @@ export function IssueModal(props: Props) {
       </div>
 
       {previewAtt && (() => {
-        const { isImage: isImg, isPdf, isOdf, isOffice, isText } = attachmentKind(previewAtt);
+        const { isImage: isImg, isPdf, isDoc, isText } = attachmentKind(previewAtt);
         const inlineSrc = inlineAttachmentUrl(previewAtt.id);
         const downloadSrc = proxyUrl(previewAtt.content_url);
-        // ViewerJS получает URL документа через hash; т.к. сам viewer живёт на том же хосте,
-        // передаём абсолютный URL чтобы webodf мог его загрузить через XMLHttpRequest
-        const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(inlineSrc)}`;
         return (
           <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPreviewAtt(null)}>
             <button className="lightbox-close" onClick={() => setPreviewAtt(null)} title="Закрыть">×</button>
             <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
               {isImg && <img src={inlineSrc} alt={previewAtt.filename} />}
               {isPdf && <iframe src={inlineSrc} title={previewAtt.filename} />}
-              {isOdf && <iframe src={viewerSrc} title={previewAtt.filename} className="odf-frame" />}
-              {isOffice && <OfficeViewer src={inlineSrc} filename={previewAtt.filename} />}
+              {isDoc && <DocHtmlViewer attachment={previewAtt} />}
               {isText && <iframe src={inlineSrc} title={previewAtt.filename} />}
               <div className="lightbox-footer">
                 <span className="lightbox-name">{previewAtt.filename}</span>

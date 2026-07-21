@@ -7,6 +7,7 @@ import { createThumbnailResolver } from './thumbnail.mjs';
 import { createDirectoryResolver } from './directory.mjs';
 import { createApiCache } from './apicache.mjs';
 import { createInlineAttachmentResolver } from './inline-attachment.mjs';
+import { createDocHtmlResolver } from './dochtml.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
@@ -46,6 +47,9 @@ app.use('/api/_thumbnail', createThumbnailResolver(REDMINE, API_KEY));
 
 // Просмотр вложений в браузере (Redmine download URL отвечает attachment, а не inline)
 app.use('/api/_inline', createInlineAttachmentResolver(REDMINE, API_KEY));
+
+// HTML-превью документов через LibreOffice (кэш по digest файла); при отсутствии LibreOffice — 501, клиент падает на JS-рендер
+app.use('/api/_dochtml', createDocHtmlResolver(REDMINE, API_KEY));
 
 // Справочник сотрудников (People) с кэшем на сутки — для @упоминаний и карточек профиля
 app.use('/api/_directory', createDirectoryResolver(REDMINE, API_KEY));

@@ -48,6 +48,11 @@ export function inlineAttachmentUrl(attachmentId: number): string {
   return `/api/_inline/${attachmentId}`;
 }
 
+/** HTML-превью документа через LibreOffice на сервере (кэш по digest). 200 — HTML, иначе фолбэк на JS. */
+export function docHtmlUrl(attachmentId: number): string {
+  return `/api/_dochtml/${attachmentId}`;
+}
+
 // Жёлто-сине-зелёная логика Jira для статусов
 export type StatusKind = 'todo' | 'inprogress' | 'done' | 'rejected';
 export function statusKind(name: string, isClosed: boolean | undefined): StatusKind {

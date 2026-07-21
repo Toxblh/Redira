@@ -585,6 +585,16 @@ button { font-family: inherit; }
 .lightbox-content .odf-frame {
   width: 85vw; height: 82vh;
 }
+.lightbox-content .dochtml-frame {
+  width: 85vw; height: 82vh; background: #fff;
+}
+.dochtml-status {
+  width: 85vw; height: 82vh;
+  display: flex; align-items: center; justify-content: center;
+  padding: 32px; text-align: center; color: var(--text-medium); background: #fff;
+}
+.dochtml-status.error { color: #bf2600; }
+.dochtml-status a { color: var(--primary); }
 .office-viewer {
   position: relative; width: 88vw; height: 82vh;
   background: #fff; overflow: hidden;

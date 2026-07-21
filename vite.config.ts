@@ -5,6 +5,7 @@ import { createThumbnailResolver } from './server/thumbnail.mjs';
 import { createDirectoryResolver } from './server/directory.mjs';
 import { createApiCache } from './server/apicache.mjs';
 import { createInlineAttachmentResolver } from './server/inline-attachment.mjs';
+import { createDocHtmlResolver } from './server/dochtml.mjs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -21,6 +22,8 @@ export default defineConfig(({ mode }) => {
       server.middlewares.use('/api/_thumbnail', (req, res) => void handleThumbnail(req, res));
       const handleInlineAttachment = createInlineAttachmentResolver(redmine, apiKey);
       server.middlewares.use('/api/_inline', (req, res) => void handleInlineAttachment(req, res));
+      const handleDocHtml = createDocHtmlResolver(redmine, apiKey);
+      server.middlewares.use('/api/_dochtml', (req, res) => void handleDocHtml(req, res));
       const handleDirectory = createDirectoryResolver(redmine, apiKey);
       server.middlewares.use('/api/_directory', (req, res) => void handleDirectory(req, res));
 

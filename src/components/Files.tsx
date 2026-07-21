@@ -4,7 +4,7 @@ import { fetchProjectFiles, inlineAttachmentUrl, proxyUrl, thumbnailUrl } from '
 import { attachmentKind } from '../attachments';
 import { useSWR } from '../swr';
 import { Avatar } from './Avatar';
-import { OfficeViewer } from './OfficeViewer';
+import { DocHtmlViewer } from './DocHtmlViewer';
 
 const HOUR = 3600 * 1000;
 
@@ -162,17 +162,15 @@ export function Files({ projectId, openFileId, onOpenFile }: Props) {
       ))}
 
       {preview && (() => {
-        const { isImage, isPdf, isOdf, isOffice, isText } = attachmentKind(preview);
+        const { isImage, isPdf, isDoc, isText } = attachmentKind(preview);
         const inlineSrc = inlineAttachmentUrl(preview.id);
-        const viewerSrc = `/ViewerJS/index.html#${encodeURIComponent(inlineSrc)}`;
         return (
           <div className="lightbox-overlay" onMouseDown={(e) => e.target === e.currentTarget && onOpenFile(null)}>
             <button className="lightbox-close" onClick={() => onOpenFile(null)} title="Закрыть">×</button>
             <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
               {isImage && <img src={inlineSrc} alt={preview.filename} />}
               {isPdf && <iframe src={inlineSrc} title={preview.filename} />}
-              {isOdf && <iframe src={viewerSrc} title={preview.filename} className="odf-frame" />}
-              {isOffice && <OfficeViewer src={inlineSrc} filename={preview.filename} />}
+              {isDoc && <DocHtmlViewer attachment={preview} />}
               {isText && <iframe src={inlineSrc} title={preview.filename} />}
               <div className="lightbox-footer">
                 <span className="lightbox-name">{preview.filename}</span>
