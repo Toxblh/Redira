@@ -173,6 +173,8 @@ export function Docs({ projectId, page: pageParam, onSelectPage, canWrite, onOpe
             <WikiEditor
               projectId={projectId}
               page={page}
+              wikiTitles={pages.map((p) => p.title)}
+              onOpenWiki={open}
               onCancel={() => setEditing(false)}
               onSaved={(text) => {
                 setEditing(false);

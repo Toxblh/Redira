@@ -1147,6 +1147,23 @@ button.attach:hover { box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2); }
 }
 .wiki-wysiwyg .bn-editor { padding-inline: 42px; }
 
+/* Чип вики-ссылки `[[…]]` в редакторе */
+.wikilink {
+  display: inline;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--tint-info-bg);
+  color: var(--tint-info-fg);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.wikilink::before { content: '[['; opacity: 0.45; }
+.wikilink::after { content: ']]'; opacity: 0.45; }
+.wikilink:hover { background: var(--tint-selected); color: var(--primary); }
+
 .wiki-diff { max-width: 720px; }
 .wiki-diff-body {
   max-height: 50vh;

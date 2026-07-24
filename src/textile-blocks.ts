@@ -1,4 +1,5 @@
 import textile from 'textile-js';
+import { wikiLinkToTextile } from './wiki-links';
 
 /**
  * Мост между Textile (в котором Redmine реально хранит вики) и блочным редактором.
@@ -119,6 +120,9 @@ function serializeInline(node: Node): string {
     case 'br':
       return '\n';
     case 'a': {
+      // Вики-ссылка `[[...]]` — сворачиваем обратно в исходный синтаксис Redmine
+      const wikiTarget = el.getAttribute('data-wikilink-target');
+      if (wikiTarget !== null) return wikiLinkToTextile(wikiTarget, el.getAttribute('data-wikilink-label') ?? '');
       const href = el.getAttribute('href') ?? '';
       if (!href) return inner;
       // Redmine сам линкует #123, @упоминания и голые URL — не портим их разметкой

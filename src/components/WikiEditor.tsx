@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { BlockNoteView } from '@blocknote/mantine';
-import { useCreateBlockNote } from '@blocknote/react';
+import {
+  SuggestionMenuController,
+  useCreateBlockNote,
+  type DefaultReactSuggestionItem,
+} from '@blocknote/react';
+import { filterSuggestionItems } from '@blocknote/core';
 import { ru } from '@blocknote/core/locales';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/mantine/style.css';
 import type { WikiPage } from '../types';
 import { saveWikiPage } from '../api';
+import { wikiSchema } from './WikiLink';
+import { splitInlineWikiLinks, type Inline } from '../wiki-links';
 import {
   bindSegments,
+  canonicalHtml,
   complexTextileReasons,
   rebuildTextile,
   type BoundSegment,
@@ -16,8 +24,12 @@ import {
 interface Props {
   projectId: number;
   page: WikiPage;
+  /** Заголовки страниц проекта — для автодополнения `[[…]]`. */
+  wikiTitles: string[];
   onSaved: (text: string) => void;
   onCancel: () => void;
+  /** Переход по вики-ссылке из редактора (⌘/Ctrl+клик по чипу). */
+  onOpenWiki: (title: string) => void;
 }
 
 function diffLines(before: string, after: string) {
@@ -30,7 +42,7 @@ function diffLines(before: string, after: string) {
   return { added, removed };
 }
 
-export function WikiEditor({ projectId, page, onSaved, onCancel }: Props) {
+export function WikiEditor({ projectId, page, wikiTitles, onSaved, onCancel, onOpenWiki }: Props) {
   const reasons = useMemo(() => complexTextileReasons(page.text), [page.text]);
   const [mode, setMode] = useState<'wysiwyg' | 'source'>(reasons.length ? 'source' : 'wysiwyg');
   const [source, setSource] = useState(page.text);
@@ -41,7 +53,7 @@ export function WikiEditor({ projectId, page, onSaved, onCancel }: Props) {
   const [ready, setReady] = useState(false);
   const bound = useRef<BoundSegment[]>([]);
 
-  const editor = useCreateBlockNote({ dictionary: ru });
+  const editor = useCreateBlockNote({ schema: wikiSchema, dictionary: ru });
 
   // Разворачиваем страницу посегментно и запоминаем, какие блоки из какого сегмента выросли
   useEffect(() => {
@@ -51,12 +63,63 @@ export function WikiEditor({ projectId, page, onSaved, onCancel }: Props) {
       if (cancelled) return;
       bound.current = next;
       if (blocks.length) editor.replaceBlocks(editor.document, blocks);
+
+      // Превращаем текстовые `[[…]]` в чипы-ссылки. id блоков при этом сохраняются,
+      // поэтому после пересчёта renderedHtml нетронутые сегменты остаются нетронутыми.
+      const updates: { id: string; content: Inline[] }[] = [];
+      const collect = (list: typeof editor.document) => {
+        for (const block of list) {
+          if (Array.isArray(block.content)) {
+            const { content, changed } = splitInlineWikiLinks(block.content as Inline[]);
+            if (changed) updates.push({ id: block.id, content });
+          }
+          if (block.children?.length) collect(block.children);
+        }
+      };
+      collect(editor.document);
+      for (const u of updates) editor.updateBlock(u.id, { content: u.content as never });
+
+      // renderedHtml — эталон «не трогали» — должен учитывать чипы, иначе каждый
+      // сегмент с ссылкой уедет через HTML-раундтрип даже без правок.
+      const byId = new Map(editor.document.map((b) => [b.id, b]));
+      for (const seg of bound.current) {
+        const segBlocks = seg.blockIds.map((id) => byId.get(id)).filter(Boolean) as typeof editor.document;
+        seg.renderedHtml = canonicalHtml(await editor.blocksToHTMLLossy(segBlocks));
+      }
       setReady(true);
     })();
     return () => {
       cancelled = true;
     };
   }, [editor, page.text]);
+
+  // Автодополнение: страницы проекта + вариант вставить произвольный заголовок
+  const wikiMenuItems = useCallback(
+    (query: string): DefaultReactSuggestionItem[] => {
+      const insert = (target: string) =>
+        editor.insertInlineContent([{ type: 'wikilink', props: { target, label: '' } }, ' ']);
+      // Первый `[` — триггер, второй пользователь мог набрать сам: он попадает в query
+      const q = query.replace(/^\[+/, '').trim();
+      const items: DefaultReactSuggestionItem[] = wikiTitles.map((title) => {
+        const name = title.replace(/_/g, ' ');
+        return { title: name, onItemClick: () => insert(name) };
+      });
+      const filtered = filterSuggestionItems(items, q);
+      if (q && !wikiTitles.some((t) => t.replace(/_/g, ' ').toLowerCase() === q.toLowerCase())) {
+        filtered.push({ title: `Ссылка на «${q}»`, subtext: 'страницы пока нет', onItemClick: () => insert(q) });
+      }
+      return filtered;
+    },
+    [editor, wikiTitles],
+  );
+
+  // Клик по чипу: обычный — не уводим со страницы (не теряем правки), ⌘/Ctrl — переходим
+  const onWysiwygClick = (event: MouseEvent<HTMLDivElement>) => {
+    const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.wikilink');
+    if (!link) return;
+    event.preventDefault();
+    if (event.metaKey || event.ctrlKey) onOpenWiki(link.getAttribute('data-wikilink-target') ?? '');
+  };
 
   const buildTextile = useCallback(
     () => rebuildTextile(editor, bound.current, editor.document),
@@ -144,9 +207,14 @@ export function WikiEditor({ projectId, page, onSaved, onCancel }: Props) {
           spellCheck={false}
         />
       ) : (
-        <div className="wiki-wysiwyg">
+        <div className="wiki-wysiwyg" onClickCapture={onWysiwygClick}>
           {!ready && <div className="loading">Готовлю редактор…</div>}
-          <BlockNoteView editor={editor} theme="light" />
+          <BlockNoteView editor={editor} theme="light">
+            <SuggestionMenuController
+              triggerCharacter="["
+              getItems={async (query) => wikiMenuItems(query)}
+            />
+          </BlockNoteView>
         </div>
       )}
 
