@@ -16,6 +16,7 @@ import { Filters } from './components/Filters';
 import { Releases } from './components/Releases';
 import { Activity } from './components/Activity';
 import { News } from './components/News';
+import { Dashboard } from './components/Dashboard';
 
 const HOUR = 3600 * 1000;
 
@@ -98,7 +99,7 @@ export default function App() {
   const activeProject = activeProjectId != null ? projects.find((p) => p.id === activeProjectId) ?? null : null;
 
   const needsIssues = route.kind === 'mine' || route.kind === 'parent' || (route.kind === 'project' && (section === 'board' || section === 'timeline'));
-  const viewKey = route.kind === 'mine' ? 'mine' : route.kind === 'parent' ? `parent${parentId}` : `p${route.projectId}`;
+  const viewKey = route.kind === 'project' ? `p${route.projectId}` : route.kind === 'parent' ? `parent${parentId}` : route.kind;
   const issuesSWR = useSWR(
     needsIssues ? `issues:${viewKey}:${showClosed ? 'all' : 'open'}` : null,
     async () => {
@@ -231,8 +232,10 @@ export default function App() {
   }, [issues]);
   const hasFilters = query !== '' || onlyMine || assigneeFilter !== null || trackerFilter !== null || versionFilter !== null;
 
+  const isDashboard = route.kind === 'dashboard';
   const parentSubject = parentIssue?.subject ?? '';
-  const title = route.kind === 'mine' ? 'Мои задачи'
+  const title = route.kind === 'dashboard' ? 'Дашборд'
+    : route.kind === 'mine' ? 'Мои задачи'
     : route.kind === 'parent' ? `Цель: ${parentSubject || `#${parentId}`}`
     : activeProject?.name ?? 'Доска';
 
@@ -255,19 +258,21 @@ export default function App() {
           hasMe={!!me}
           recentIssues={recent}
           onSelectProject={(id) => goProjectSection(id, route.kind === 'project' ? section : 'board')}
+          onSelectDashboard={() => push({ route: { kind: 'dashboard' }, issueId: null, noteId: null })}
           onSelectMine={() => push({ route: { kind: 'mine' }, issueId: null, noteId: null })}
           onOpenIssue={openIssue}
         />
 
         <main className="main">
           <div className="breadcrumbs">
-            Проекты
+            {isDashboard ? 'Дашборд' : 'Проекты'}
             {activeProject && (<><span className="sep">/</span>{activeProject.name}</>)}
             {route.kind === 'parent' && (
               <><span className="sep">/</span><button className="breadcrumb-link" onClick={() => parentIssue && openIssue(parentIssue.id, parentSubject)}>#{parentId} {parentSubject}</button></>
             )}
-            <span className="sep">/</span>
-            {route.kind === 'project' ? SECTION_LABEL[section] : 'Доска'}
+            {!isDashboard && (
+              <><span className="sep">/</span>{route.kind === 'project' ? SECTION_LABEL[section] : 'Доска'}</>
+            )}
           </div>
           <h1 className="page-title">
             {title}
@@ -299,7 +304,11 @@ export default function App() {
             </div>
           )}
 
-          {section === 'board' && (
+          {isDashboard && (
+            <Dashboard me={me} statuses={statuses} priorities={priorities} onOpen={openIssue} />
+          )}
+
+          {!isDashboard && section === 'board' && (
           <div className="filters">
             <div className="search-box">
               <input placeholder="Фильтр по доске…" value={query} onChange={(e) => setQuery(e.target.value)} />

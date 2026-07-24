@@ -152,3 +152,40 @@ export function UserGlyph() {
     </svg>
   );
 }
+
+export function ClipIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+      <path d="M14.5 6.5l-6 6a2.4 2.4 0 0 1-3.4-3.4l6.4-6.4a3.6 3.6 0 0 1 5.1 5.1l-6.6 6.6a4.8 4.8 0 0 1-6.8-6.8L9 2"
+        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </svg>
+  );
+}
+
+export function DashboardGlyph() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
+      <rect x="3" y="3" width="7" height="9" rx="1.4" fill="currentColor" />
+      <rect x="3" y="14" width="7" height="5" rx="1.4" fill="currentColor" />
+      <rect x="12" y="3" width="7" height="5" rx="1.4" fill="currentColor" />
+      <rect x="12" y="10" width="7" height="9" rx="1.4" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function EyeGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+      <path d="M1.5 10S4.5 4.5 10 4.5 18.5 10 18.5 10 15.5 15.5 10 15.5 1.5 10 1.5 10Z" stroke="currentColor" strokeWidth="1.6" fill="none" />
+      <circle cx="10" cy="10" r="2.4" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function StarGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+      <path d="M10 1.8l2.5 5 5.6.8-4 4 .9 5.6-5-2.6-5 2.6.9-5.6-4-4 5.6-.8 2.5-5Z" fill="currentColor" />
+    </svg>
+  );
+}

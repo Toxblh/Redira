@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
  * вики-страницу, файл, релиз, фильтр или задачу можно дать ссылку.
  *
  * Грамматика хеша:
+ *   #/dashboard
  *   #/my
  *   #/parent/:parentId
  *   #/projects/:projectId/:section[/:sub]
@@ -17,6 +18,7 @@ export type Section = 'board' | 'filters' | 'timeline' | 'releases' | 'docs' | '
 export const SECTIONS: Section[] = ['board', 'filters', 'timeline', 'releases', 'docs', 'files', 'activity', 'news'];
 
 export type Route =
+  | { kind: 'dashboard' }
   | { kind: 'mine' }
   | { kind: 'parent'; parentId: number }
   | { kind: 'project'; projectId: number; section: Section; sub: string | null };
@@ -55,6 +57,8 @@ export function parseHash(hash: string): RouterState {
     return { route: { kind: 'project', projectId: Number(segments[1]), section, sub }, issueId, noteId };
   }
 
+  if (segments[0] === 'dashboard') return { route: { kind: 'dashboard' }, issueId, noteId };
+
   if (segments[0] === 'my') return { route: { kind: 'mine' }, issueId, noteId };
 
   return { ...DEFAULT, issueId, noteId };
@@ -63,7 +67,8 @@ export function parseHash(hash: string): RouterState {
 export function buildHash(state: RouterState): string {
   const { route } = state;
   let path: string;
-  if (route.kind === 'mine') path = '/my';
+  if (route.kind === 'dashboard') path = '/dashboard';
+  else if (route.kind === 'mine') path = '/my';
   else if (route.kind === 'parent') path = `/parent/${route.parentId}`;
   else {
     path = `/projects/${route.projectId}/${route.section}`;

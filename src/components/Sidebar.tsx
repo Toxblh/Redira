@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Project } from '../types';
 import { readList, writeCache } from '../swr';
-import { BoardGlyph, UserGlyph } from './icons';
+import { BoardGlyph, DashboardGlyph, UserGlyph } from './icons';
 
 const PALETTE = ['#0052cc', '#00875a', '#de350b', '#5243aa', '#ff8b00', '#00a3bf', '#403294'];
 const FAV_KEY = 'favProjects';
@@ -15,10 +15,11 @@ interface Props {
   projects: Project[];
   projectsReady: boolean;
   activeProjectId: number | null;
-  viewKind: 'mine' | 'project' | 'parent' | null;
+  viewKind: 'dashboard' | 'mine' | 'project' | 'parent' | null;
   hasMe: boolean;
   recentIssues: RecentIssue[];
   onSelectProject: (id: number) => void;
+  onSelectDashboard: () => void;
   onSelectMine: () => void;
   onOpenIssue: (id: number) => void;
 }
@@ -63,6 +64,11 @@ export function Sidebar(props: Props) {
 
   return (
     <div className="sidebar">
+      {props.hasMe && (
+        <button className={`menu-item${props.viewKind === 'dashboard' ? ' active' : ''}`} onClick={props.onSelectDashboard}>
+          <DashboardGlyph /> Дашборд
+        </button>
+      )}
       {props.hasMe && (
         <button className={`menu-item${props.viewKind === 'mine' ? ' active' : ''}`} onClick={props.onSelectMine}>
           <UserGlyph /> Для вас

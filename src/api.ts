@@ -134,7 +134,11 @@ interface IssueQuery {
   projectId?: number;
   parentId?: number;
   assignedToMe?: boolean;
+  /** Задачи, где текущий пользователь стоит наблюдателем (issues.json?watcher_id=me). */
+  watchedByMe?: boolean;
   closed?: boolean;
+  /** Показывать задачи в любом статусе (status_id=*), а не только открытые. */
+  allStatuses?: boolean;
   /** Сохранённый фильтр Redmine (queries.json) — сам несёт условия и сортировку. */
   queryId?: number;
   /** Все задачи версии (для страницы релизов); подразумевает status_id=*. */
@@ -150,12 +154,13 @@ export async function fetchIssues(q: IssueQuery): Promise<{ issues: Issue[]; tot
   });
   // query_id уже несёт свои фильтр и статусы — не навязываем status_id
   if (q.queryId) params.set('query_id', String(q.queryId));
-  else if (q.fixedVersionId) params.set('status_id', '*');
+  else if (q.fixedVersionId || q.allStatuses) params.set('status_id', '*');
   else params.set('status_id', q.closed ? 'closed' : 'open');
   if (q.projectId) params.set('project_id', String(q.projectId));
   if (q.parentId) params.set('parent_id', String(q.parentId));
   if (q.fixedVersionId) params.set('fixed_version_id', String(q.fixedVersionId));
   if (q.assignedToMe) params.set('assigned_to_id', 'me');
+  if (q.watchedByMe) params.set('watcher_id', 'me');
 
   params.set('offset', '0');
   const first = await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`));
@@ -173,6 +178,28 @@ export async function fetchIssue(id: number): Promise<Issue> {
   const r = await json<{ issue: Issue }>(
     await fetch(`/api/issues/${id}.json?include=children,relations,journals,attachments,allowed_statuses,watchers`),
   );
+  return r.issue;
+}
+
+/**
+ * Один свежий срез для дашборда: самые недавно изменённые задачи по фильтру, без пагинации.
+ * Список Redmine не отдаёт журналы — их доподкачиваем адресно через {@link fetchIssueJournals}.
+ */
+export async function fetchRecentIssues(q: IssueQuery, limit = 20): Promise<Issue[]> {
+  const params = new URLSearchParams({ limit: String(limit), offset: '0', sort: 'updated_on:desc' });
+  if (q.queryId) params.set('query_id', String(q.queryId));
+  else if (q.allStatuses) params.set('status_id', '*');
+  else params.set('status_id', q.closed ? 'closed' : 'open');
+  if (q.projectId) params.set('project_id', String(q.projectId));
+  if (q.assignedToMe) params.set('assigned_to_id', 'me');
+  if (q.watchedByMe) params.set('watcher_id', 'me');
+  const r = await json<IssuesResponse>(await fetch(`/api/issues.json?${params}`));
+  return r.issues;
+}
+
+/** Только журналы задачи (комментарии + история полей) — для булетов «что поменялось» в дашборде. */
+export async function fetchIssueJournals(id: number): Promise<Issue> {
+  const r = await json<{ issue: Issue }>(await fetch(`/api/issues/${id}.json?include=journals`));
   return r.issue;
 }
 
@@ -390,6 +417,17 @@ export async function fetchProjectFiles(projectId: number): Promise<ProjectFile[
 export async function fetchQueries(): Promise<SavedQuery[]> {
   const r = await json<{ queries: SavedQuery[] }>(await fetch('/api/queries.json?limit=100'));
   return r.queries;
+}
+
+/**
+ * «Избранное» (механизм-сердечко Redmine) собирается общим сохранённым фильтром.
+ * Отдельного API у избранного нет, поэтому опознаём фильтр по имени: глобальные
+ * приоритетнее проектных. Пользователь может переопределить выбор вручную.
+ */
+export function findFavoritesQueryId(queries: SavedQuery[]): number | null {
+  const isFav = (q: SavedQuery) => /избранн|favorit|сердеч/i.test(q.name);
+  const global = queries.find((q) => q.project_id === null && isFav(q));
+  return (global ?? queries.find(isFav))?.id ?? null;
 }
 
 // ─── News ────────────────────────────────────────────────────────────────────

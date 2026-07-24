@@ -9,6 +9,17 @@ describe('router', () => {
     expect(parseHash('#/my').route).toEqual({ kind: 'mine' });
   });
 
+  it('дашборд по #/dashboard', () => {
+    expect(parseHash('#/dashboard').route).toEqual({ kind: 'dashboard' });
+    expect(buildHash({ route: { kind: 'dashboard' }, issueId: null, noteId: null })).toBe('#/dashboard');
+  });
+
+  it('задача-оверлей поверх дашборда', () => {
+    const s = parseHash('#/dashboard?issue=42');
+    expect(s.route).toEqual({ kind: 'dashboard' });
+    expect(s.issueId).toBe(42);
+  });
+
   it('раздел проекта с под-адресом (вики-страница)', () => {
     const s = parseHash('#/projects/69/docs/Инструменты_вебмастера');
     expect(s.route).toEqual({ kind: 'project', projectId: 69, section: 'docs', sub: 'Инструменты_вебмастера' });
@@ -36,6 +47,7 @@ describe('router', () => {
 
   it('build/parse — обратимы', () => {
     const cases: RouterState[] = [
+      { route: { kind: 'dashboard' }, issueId: null, noteId: null },
       { route: { kind: 'mine' }, issueId: null, noteId: null },
       { route: { kind: 'parent', parentId: 9 }, issueId: 1, noteId: null },
       { route: { kind: 'project', projectId: 69, section: 'releases', sub: '45' }, issueId: null, noteId: null },
